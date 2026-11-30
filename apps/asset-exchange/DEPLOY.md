@@ -11,7 +11,7 @@ Giới hạn: link chỉ sống khi máy tính bật và cửa sổ đang mở, 
 
 ## Cách 1: Máy chủ đám mây chạy 24/7 (dùng Docker)
 
-App có sẵn `Dockerfile`, không cần cài thư viện ngoài. Dữ liệu được lưu trong `/app/data`, **bắt buộc gắn ổ đĩa lưu trữ (volume)** vào đường dẫn này để không mất dữ liệu khi khởi động lại.
+App có sẵn `Dockerfile`, không cần cài thư viện ngoài. Dữ liệu (kể cả ảnh/video bài viết trong `/app/data/uploads`) được lưu trong `/app/data`, **bắt buộc gắn ổ đĩa lưu trữ (volume)** vào đường dẫn này để không mất dữ liệu khi khởi động lại.
 
 Biến môi trường bắt buộc:
 
@@ -21,6 +21,7 @@ Biến môi trường bắt buộc:
 | `BANK_WEBHOOK_SECRET` | khóa bí mật chung với ngân hàng, ≥ 32 ký tự |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | tài khoản quản trị đầu tiên (mật khẩu ≥ 12 ký tự) |
 | `ESCROW_BANK_ID`, `ESCROW_ACCOUNT_NO`, `ESCROW_ACCOUNT_NAME` | tài khoản phong tỏa thật |
+| `MAX_VIDEO_MB` (tùy chọn) | dung lượng video tối đa mỗi tệp, mặc định 30 |
 
 Ở chế độ production: **không có dữ liệu demo**, **tắt nút "Mô phỏng ngân hàng"**, server từ chối khởi động nếu thiếu khóa bí mật.
 

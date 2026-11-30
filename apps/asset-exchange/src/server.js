@@ -1,6 +1,9 @@
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtempSync, createReadStream } from "node:fs";
+import { readFile, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -9,6 +12,7 @@ import { HttpError, hmacHex, signJwt, verifyHmac, verifyJwt } from "./auth.js";
 import { ROOT, config as defaultConfig } from "./config.js";
 import { openDb } from "./db.js";
 import { createLedger } from "./ledger.js";
+import { createSocial } from "./social.js";
 
 const PUBLIC_DIR = join(ROOT, "public");
 const MIME = {
@@ -47,6 +51,7 @@ const publicUser = (u) =>
 export function createApp({ config = defaultConfig, db = openDb(config.dbPath) } = {}) {
   const ledger = createLedger(db, config);
   const ex = ledger.exchange;
+  const social = createSocial(db, { ...config, mediaDir: config.mediaDir ?? mkdtempSync(join(tmpdir(), "tokenvn-media-")) });
 
   // Luồng dữ liệu thị trường thời gian thực (Server-Sent Events): báo mã tài sản vừa thay đổi
   const streams = new Set();
@@ -102,6 +107,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route("GET", "/api/meta", {}, () => ({
     asset_types: ASSET_TYPES,
     allow_bank_simulator: config.allowBankSimulator,
+    max_video_mb: config.maxVideoMb ?? 30,
     fees: {
       platform_fee_bps: config.platformFeeBps,
       trade_fee_bps: config.tradeFeeBps,
@@ -187,6 +193,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route("GET", "/api/me", { auth: true }, ({ user }) => ({
     user: publicUser(user),
     unread: db.get("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0", user.id).n,
+    chat_unread: social.unreadTotal(user),
   }));
 
   route("POST", "/api/me/kyc", { auth: true }, ({ user, body }) => {
@@ -361,6 +368,76 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route("POST", "/api/assets/:id/proposals", { auth: true }, ({ user, params, body }) => ({ id: ledger.createProposal(user.id, params.id, body) }));
   route("POST", "/api/proposals/:id/vote", { auth: true }, ({ user, params, body }) => ledger.castVote(params.id, user.id, body.decision));
 
+  // ---------------- CỘNG ĐỒNG: bài viết, ảnh/video, trò chuyện ----------------
+  // Không được chia sẻ thông tin liên hệ để giao dịch ngoài sàn cho tới khi hợp đồng mua token hoàn tất (xem social.js)
+  route("GET", "/api/community/me", { auth: true }, ({ user }) => ({ can_post: social.canPost(user), listed_assets: social.listedAssetsOf(user) }));
+  route("GET", "/api/posts", { optionalAuth: true }, ({ user, query }) =>
+    social.listPosts({ assetId: query.get("asset_id"), viewer: user, before: query.get("before"), limit: query.get("limit") }),
+  );
+  route("POST", "/api/posts", { auth: true }, ({ user, body }) => social.createPost(user, body));
+  route("POST", "/api/posts/:id/delete", { auth: true }, async ({ user, params }) => {
+    await social.deletePost(user, params.id);
+    return { ok: true };
+  });
+  route(
+    "POST",
+    "/api/media",
+    { auth: true, binary: true, maxBody: (config.maxVideoMb ?? 30) * 1024 * 1024, before: (user) => social.requirePoster(user) },
+    ({ user, raw, req }) => {
+      rateLimit(`media:${user.id}`, 60, 60 * 60 * 1000);
+      return social.uploadMedia(user, req.headers["content-type"], raw);
+    },
+  );
+  // Ảnh/video chỉ phục vụ khi thuộc bài viết đang hiển thị; hỗ trợ Range để tua video
+  route("GET", "/api/media/:id", {}, async ({ req, res, params }) => {
+    const m = social.publicMedia(params.id);
+    if (!m) throw new HttpError(404, "Không tìm thấy tệp");
+    const file = social.mediaPath(m.id);
+    const size = (await stat(file).catch(() => null))?.size;
+    if (size === undefined) throw new HttpError(404, "Không tìm thấy tệp");
+    const headers = {
+      "Content-Type": m.mime,
+      "Accept-Ranges": "bytes",
+      "Cache-Control": "public, max-age=86400",
+      "Content-Disposition": "inline",
+      "Content-Security-Policy": "default-src 'none'; sandbox",
+    };
+    const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || "");
+    let start = 0;
+    let end = size - 1;
+    if (range && (range[1] || range[2])) {
+      if (range[1]) {
+        start = Number(range[1]);
+        if (range[2]) end = Math.min(Number(range[2]), size - 1);
+      } else {
+        start = Math.max(0, size - Number(range[2]));
+      }
+      if (start > end || start >= size) {
+        res.writeHead(416, { "Content-Range": `bytes */${size}` }).end();
+        return undefined;
+      }
+      res.writeHead(206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": end - start + 1 });
+    } else {
+      res.writeHead(200, { ...headers, "Content-Length": size });
+    }
+    if (req.method === "HEAD") return void res.end();
+    await pipeline(createReadStream(file, { start, end }), res);
+    return undefined;
+  });
+
+  route("GET", "/api/conversations", { auth: true }, ({ user }) => social.listConversations(user));
+  route("POST", "/api/conversations", { auth: true }, ({ user, body }) => social.openDirect(user, body.user_id, body.asset_id));
+  route("POST", "/api/assets/:id/room", { auth: true }, ({ params }) => social.openRoom(params.id));
+  route("GET", "/api/conversations/:id/messages", { auth: true }, ({ user, params, query }) => social.getMessages(user, params.id, query.get("after") || 0));
+  route("POST", "/api/conversations/:id/messages", { auth: true }, ({ user, params, body }) => {
+    rateLimit(`msg:${user.id}`, 30, 60 * 1000);
+    return social.sendMessage(user, params.id, body.body);
+  });
+  route("POST", "/api/reports", { auth: true }, ({ user, body }) => {
+    rateLimit(`report:${user.id}`, 20, 60 * 60 * 1000);
+    return social.report(user, body);
+  });
+
   // Mô phỏng ngân hàng (CHỈ môi trường dev): ký HMAC phía server rồi gọi đúng luồng webhook
   route("POST", "/api/dev/simulate-payment", { auth: true }, ({ user, body }) => {
     if (!config.allowBankSimulator) throw new HttpError(404, "Not found");
@@ -434,6 +511,15 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
     ledger.markBatchPaid(user.id, params.id);
     return { ok: true };
   });
+  route("GET", "/api/admin/reports", admin, () => social.listReports());
+  route("POST", "/api/admin/reports/:id/resolve", admin, ({ user, params }) => {
+    social.resolveReport(user, params.id);
+    return { ok: true };
+  });
+  route("POST", "/api/admin/posts/:id/hide", admin, async ({ user, params }) => {
+    await social.deletePost(user, params.id, { hide: true });
+    return { ok: true };
+  });
   route("GET", "/api/admin/audit", admin, () => ({
     chain: db.verifyAuditChain(),
     logs: db.all("SELECT * FROM audit_logs ORDER BY seq DESC LIMIT 200"),
@@ -448,7 +534,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
       if (size > limit) throw new HttpError(413, "Dữ liệu gửi lên quá lớn");
       chunks.push(c);
     }
-    return Buffer.concat(chunks).toString("utf8");
+    return Buffer.concat(chunks);
   }
 
   function authUser(req) {
@@ -507,11 +593,14 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
       if (r.opts.auth || r.opts.optionalAuth) user = authUser(req);
       if (r.opts.auth && !user) throw new HttpError(401, "Vui lòng đăng nhập");
       if (r.opts.roles && !r.opts.roles.includes(user.role)) throw new HttpError(403, "Không có quyền truy cập");
+      // Kiểm tra quyền TRƯỚC khi nhận dữ liệu lớn (vd: tải video)
+      if (r.opts.before) r.opts.before(user);
       let body = {};
       let raw = "";
       if (req.method === "POST") {
-        raw = await readBody(req);
-        if (!r.opts.rawBody && raw) {
+        const buf = await readBody(req, r.opts.maxBody);
+        raw = r.opts.binary ? buf : buf.toString("utf8");
+        if (!r.opts.rawBody && !r.opts.binary && raw) {
           try {
             body = JSON.parse(raw);
           } catch {

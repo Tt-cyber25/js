@@ -57,6 +57,13 @@ Tài khoản demo (mật khẩu `Demo@12345`): `admin@demo.vn`, `owner@demo.vn`,
 
 **Chủ tài sản:** gửi hồ sơ niêm yết với trường thông tin và bộ hồ sơ bắt buộc riêng cho từng loại tài sản; đề xuất chuộc lại tài sản (Call Option).
 
+**Cộng đồng (mục 💬):**
+- Chủ tài sản **đã được duyệt niêm yết** đăng bài giới thiệu kèm ảnh (JPEG/PNG ≤ 5 MB) và video (MP4/WebM, mặc định ≤ 30 MB). Ảnh được tự động xóa EXIF/GPS. Người chưa có tài sản niêm yết không đăng bài và không tải tệp được.
+- Mỗi tài sản đã niêm yết có một **phòng thảo luận chung**. Người dùng còn có thể **nhắn tin riêng** cho chủ tài sản hoặc cho nhau.
+- **Chặn thông tin liên hệ để giao dịch ngoài sàn:** số điện thoại, số tài khoản, email, đường link, địa chỉ cụ thể, Zalo/WeChat/Telegram/Facebook…, kể cả khi viết lách (chèn dấu cách, viết số bằng chữ, chữ "o" thay số 0, chữ full-width, "a còng… chấm com"). Bộ lọc áp dụng cho mọi bài viết, phòng thảo luận và tin nhắn riêng. Tin nhắn riêng chỉ được mở khóa khi một bên đã **hoàn tất hợp đồng mua token** tài sản của bên kia (mua sơ cấp đã được ngân hàng xác nhận, hoặc đã khớp lệnh mua trên sàn).
+- Mỗi lần bị chặn được ghi vào nhật ký kiểm toán (`CONTACT_INFO_BLOCKED`, không lưu nội dung). Vi phạm 5 lần trong 1 giờ thì bị khóa gửi 1 giờ. Người dùng báo cáo vi phạm được, quản trị xử lý ở tab **Kiểm duyệt**.
+- Giới hạn: bộ lọc không đọc chữ nằm trong ảnh/video và không xóa metadata video. Những trường hợp này dựa vào báo cáo và kiểm duyệt.
+
 **Quản trị:** duyệt eKYC, thẩm định và gán SPV, kết thúc gọi vốn (đạt Soft Cap thì mở khóa token và giải ngân cho chủ tài sản; không đạt thì hoàn 100%), chia cổ tức (xem trước, lấy từ quỹ dự phòng), tạm ngừng hoặc mở lại giao dịch, tất toán theo ma trận thoái vốn, thực hiện chuộc lại, bảng kê chi xuất CSV để duyệt thủ công trên app ngân hàng, xem nhật ký kiểm toán và kiểm tra chuỗi băm.
 
 ## Quy tắc nghiệp vụ đã cài đặt
@@ -89,6 +96,7 @@ src/db.js          schema SQLite, transaction, audit hash-chain
 src/auth.js        scrypt, JWT, HMAC
 src/ledger.js      LÕI SỔ CÁI: gọi vốn, webhook, cổ tức, biểu quyết, thoái vốn, tạm ngừng
 src/exchange.js    SÀN: ví tiền, khớp lệnh, biên độ, lệnh dừng, cảnh báo giá, nến, sổ lệnh
+src/social.js      CỘNG ĐỒNG: bài viết, ảnh/video, phòng thảo luận, tin nhắn, bộ lọc thông tin liên hệ
 src/server.js      HTTP API + phục vụ PWA
 src/seed.js        dữ liệu mẫu
 public/            giao diện (HTML/CSS/JS thuần)

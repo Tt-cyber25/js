@@ -1,6 +1,6 @@
 // Service worker tối giản: cho phép cài đặt như app và mở giao diện khi mất mạng.
 // Dữ liệu tài chính (/api) KHÔNG BAO GIỜ được cache.
-const CACHE = "tokenvn-shell-v2";
+const CACHE = "tokenvn-shell-v3";
 const SHELL = ["/", "/app.js", "/styles.css", "/icon.svg", "/icon-192.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

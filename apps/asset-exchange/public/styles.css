@@ -265,3 +265,19 @@ table.board.full th, table.board.full td { padding: 6px 5px; }
 .nav-card .big { margin-bottom: 4px; }
 .holding .grid { margin: 6px 0; }
 button.tab { background: none; }
+
+/* ---------- Cộng đồng ---------- */
+.pre { white-space: pre-wrap; word-break: break-word; }
+.post p { margin: 8px 0; }
+.media-grid { display: grid; gap: 6px; margin: 8px 0; grid-template-columns: 1fr; }
+.media-grid.n2 { grid-template-columns: 1fr 1fr; }
+.media-grid.n3 { grid-template-columns: 1fr 1fr 1fr; }
+.media-grid img, .media-grid video { width: 100%; max-height: 420px; object-fit: cover; border-radius: 10px; background: #000; display: block; }
+.media-grid.n1 img, .media-grid.n1 video { object-fit: contain; }
+a.card.conv { display: block; text-decoration: none; color: inherit; }
+.conv.unread { border-color: var(--navy); }
+.chat-box { height: 55vh; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; background: #f6f8fc; }
+.msg { max-width: 80%; align-self: flex-start; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; }
+.msg.mine { align-self: flex-end; background: #e3f0ff; border-color: #b9d4f7; }
+.chat-form { display: flex; gap: 8px; align-items: flex-end; position: sticky; bottom: 70px; background: var(--bg, #f4f6fa); padding: 6px 0; }
+.chat-form textarea { flex: 1; resize: vertical; }

@@ -2,7 +2,7 @@
 // An toàn: mọi dữ liệu động đều đi qua esc() trước khi chèn HTML; không dùng inline script/handler (CSP).
 
 const $app = document.getElementById("app");
-const state = { token: localStorage.getItem("tvn_token"), me: null, meta: null, unread: 0, poll: null, onMarket: null, es: null };
+const state = { token: localStorage.getItem("tvn_token"), me: null, meta: null, unread: 0, chatUnread: 0, poll: null, onMarket: null, es: null };
 
 // ---------- tiện ích ----------
 const esc = (v) =>
@@ -128,11 +128,12 @@ function navBar() {
     ["#/market", "🏛️", "Gọi vốn", (x) => x.startsWith("#/market") || x.startsWith("#/asset")],
     ["#/trade", "⚡", "Giao dịch", (x) => x.startsWith("#/trade")],
     ["#/portfolio", "💼", "Tài sản", (x) => x.startsWith("#/portfolio") || x.startsWith("#/pay")],
+    ["#/community", "💬", "Cộng đồng", (x) => x.startsWith("#/community") || x.startsWith("#/chat"), state.chatUnread],
   ];
   if (state.me?.role === "ADMIN") items.push(["#/admin", "🛡️", "Quản trị", (x) => x.startsWith("#/admin")]);
   items.push(["#/account", "👤", "Tài khoản", (x) => x.startsWith("#/account") || x.startsWith("#/list-asset")]);
   document.getElementById("bottomnav").innerHTML = items
-    .map(([h, ic, l, test]) => `<a href="${h}" class="${test(r) ? "active" : ""}"><span class="ic">${ic}</span>${l}</a>`)
+    .map(([h, ic, l, test, badge]) => `<a href="${h}" class="${test(r) ? "active" : ""}"><span class="ic">${ic}</span>${l}${badge > 0 ? `<span class="badge">${esc(badge)}</span>` : ""}</a>`)
     .join("");
   const bell = `<a class="bell" href="#/notifications" aria-label="Thông báo">🔔${state.unread > 0 ? `<span class="badge">${esc(state.unread)}</span>` : ""}</a>`;
   document.getElementById("topbar-right").innerHTML = state.me
@@ -166,6 +167,7 @@ async function refreshMe() {
     const r = await api("/api/me");
     state.me = r.user;
     state.unread = Number(r.unread);
+    state.chatUnread = Number(r.chat_unread || 0);
   } catch {
     setToken(null);
   }
@@ -174,6 +176,7 @@ async function refreshMe() {
 async function router() {
   clearInterval(state.poll);
   state.onMarket = null;
+  state.chatPoll = null;
   document.body.classList.remove("has-buybar");
   closeModal();
   const [pathPart, qs = ""] = location.hash.replace(/^#\/?/, "").split("?");
@@ -192,6 +195,8 @@ async function router() {
     else if (path === "list-asset") await viewListAsset();
     else if (path === "admin") await viewAdmin(arg[0] || "assets");
     else if (path === "cert") await viewCert(arg[0]);
+    else if (path === "community") await viewCommunity(arg[0] || "feed");
+    else if (path === "chat") await viewChat(arg[0]);
     else render('<div class="card">Không tìm thấy trang.</div>');
   } catch (e) {
     render(`<div class="card notice critical">${esc(e.message)}</div>`);
@@ -292,6 +297,7 @@ async function viewAsset(id, tab) {
     ["legal", "Pháp lý & Hồ sơ"],
     ["governance", "Quản trị & Đề xuất"],
     ["market", "Thị trường"],
+    ["community", "Cộng đồng"],
   ];
   let body = "";
   if (tab === "overview") {
@@ -311,6 +317,7 @@ async function viewAsset(id, tab) {
           <div class="kv"><span>Số cổ đông</span><b>${esc(a.holder_count)}</b></div>
         </div>
         <div class="card"><h3>Giới thiệu</h3><p>${esc(a.description) || '<span class="muted">—</span>'}</p>
+          ${chatButtons(a)}
           ${
             mine > 0n
               ? `<div class="notice info">Bạn đang nắm <b>${num(mine)}</b> token (${ratio(mine, a.total_tokens)}%)${big(h.locked_tokens) > 0n ? ` · ${num(h.locked_tokens)} đang khóa` : ""}.</div>
@@ -326,6 +333,10 @@ async function viewAsset(id, tab) {
               ${a.income_reports.map((r) => `<tr><td>${esc(r.period)}</td><td class="num">${num(r.gross_amount)}</td><td class="num">${num(r.platform_fee)}</td><td class="num">${num(r.operator_reward)}</td><td class="num">${num(r.tax_total)}</td><td class="num">${num(r.net_paid)}</td></tr>`).join("")}</table></div>`
             : '<p class="muted small">Chưa có kỳ chia cổ tức.</p>'
         }</div>`;
+  } else if (tab === "community") {
+    const posts = await api(`/api/posts?asset_id=${encodeURIComponent(a.id)}`);
+    body = `<div class="card">${chatButtons(a)}${RULE_NOTICE}</div>
+      ${posts.map(postCard).join("") || '<div class="card muted">Chủ tài sản chưa đăng bài giới thiệu.</div>'}`;
   } else if (tab === "legal") {
     body = `
       <div class="card"><h3>Thông tin ${esc(t.label.toLowerCase())}</h3>
@@ -895,6 +906,7 @@ async function viewAdmin(tab) {
     ["kyc", `eKYC (${o.pending_kyc.length})`],
     ["batches", "Bảng kê chi"],
     ["spv", "SPV"],
+    ["reports", "Kiểm duyệt"],
     ["audit", "Nhật ký kiểm toán"],
   ];
   let body = "";
@@ -937,6 +949,17 @@ async function viewAdmin(tab) {
         <div class="field"><label>Ngân hàng lưu ký</label><input name="bank_custodian_name" required /></div>
         <div class="field"><label>URL chứng thư lưu ký</label><input name="custody_certificate_url" /></div>
         <button class="btn">Tạo SPV</button></form></div>`;
+  } else if (tab === "reports") {
+    const list = await api("/api/admin/reports");
+    body =
+      list
+        .map(
+          (r) => `<div class="card"><div class="row"><b>${r.target_type === "POST" ? "Bài viết" : "Tin nhắn"}</b>${r.status === "OPEN" ? pill("HALTED_PLANNING", "Chưa xử lý") : pill("ACTIVE", "Đã xử lý")}<span class="small muted">${esc(date(r.created_at))} · báo cáo bởi ${esc(r.reporter_name)}</span></div>
+          <div class="small">Lý do: ${esc(r.reason) || "—"}</div><p class="pre mono">${esc(r.snapshot)}</p>
+          <div class="row">${r.target_type === "POST" && r.post_status === "ACTIVE" ? `<button class="btn sm danger" data-action="adm-hide" data-id="${esc(r.target_id)}">Ẩn bài viết</button>` : ""}${r.status === "OPEN" ? `<button class="btn sm" data-action="adm-resolve" data-id="${esc(r.id)}">Đánh dấu đã xử lý</button>` : ""}</div></div>`,
+        )
+        .join("") || '<div class="card muted">Không có báo cáo vi phạm.</div>';
+    body = `<div class="notice small">Các lần hệ thống tự chặn thông tin liên hệ được ghi ở Nhật ký kiểm toán (hành động CONTACT_INFO_BLOCKED). Người dùng cố tình vi phạm 5 lần/giờ bị khóa gửi 1 giờ.</div>${body}`;
   } else if (tab === "audit") {
     const au = await api("/api/admin/audit");
     body = `<div class="notice ${au.chain.ok ? "info" : "critical"}">Chuỗi băm nhật ký: <b>${au.chain.ok ? "TOÀN VẸN" : `BỊ PHÁ VỠ tại #${esc(au.chain.brokenAt)}`}</b>. Bảng nhật ký chặn UPDATE/DELETE ở tầng cơ sở dữ liệu.</div>
@@ -957,8 +980,153 @@ function previewTable(lines, amountKey = "amount") {
     ${lines.map((l) => `<tr><td>${esc(l.full_name || l.user_id)}</td><td class="num">${num(l.tokens)}</td>${amountKey === "net" ? `<td class="num">${num(l.gross)}</td><td class="num">${num(l.tax)}</td>` : ""}<td class="num">${num(l[amountKey])}</td></tr>`).join("")}</table></div>`;
 }
 
+
+// ---------- Cộng đồng: bài viết, phòng thảo luận, tin nhắn ----------
+const RULE_NOTICE = `<div class="notice small">🔒 Không chia sẻ số điện thoại, email, địa chỉ cụ thể, Zalo/WeChat/Telegram/Facebook…, đường link hay số tài khoản để liên hệ, giao dịch ngoài sàn. Tin nhắn riêng giữa chủ tài sản và người mua chỉ được trao đổi thông tin liên hệ <b>sau khi hợp đồng mua token hoàn tất</b>. Hệ thống tự chặn và ghi nhật ký các lần vi phạm.</div>`;
+const LISTED = ["FUNDING", "ACTIVE", "HALTED_PLANNING"];
+
+function chatButtons(a) {
+  if (!LISTED.includes(a.status)) return "";
+  const isOwner = state.me && state.me.id === a.owner_id;
+  return `<div class="row">
+    ${isOwner ? "" : `<button class="btn sm" data-action="dm" data-user="${esc(a.owner_id)}" data-asset="${esc(a.id)}">💬 Nhắn chủ tài sản</button>`}
+    <button class="btn sm ghost" data-action="room" data-asset="${esc(a.id)}">👥 Phòng thảo luận</button>
+    <a class="btn sm ghost" href="#/asset/${esc(a.id)}/community">📰 Bài giới thiệu</a></div>`;
+}
+
+function postCard(p) {
+  const media = p.media
+    .map((m) =>
+      m.kind === "VIDEO"
+        ? `<video controls preload="metadata" playsinline src="/api/media/${esc(m.id)}"></video>`
+        : `<a href="/api/media/${esc(m.id)}" target="_blank" rel="noopener"><img loading="lazy" alt="" src="/api/media/${esc(m.id)}" /></a>`,
+    )
+    .join("");
+  const mine = state.me && state.me.id === p.author_id;
+  return `<div class="card post">
+    <div class="row"><b>${esc(p.author_name)}</b>${p.author_badge ? `<span class="pill st-ACTIVE">${esc(p.author_badge)}</span>` : ""}
+      <a class="small" href="#/asset/${esc(p.asset_id)}">${esc(p.asset_code)} · ${esc(p.asset_title)}</a></div>
+    <div class="small muted">${esc(date(p.created_at))}</div>
+    ${p.body ? `<p class="pre">${esc(p.body)}</p>` : ""}
+    ${media ? `<div class="media-grid n${Math.min(p.media.length, 3)}">${media}</div>` : ""}
+    <div class="row">
+      ${mine ? "" : `<button class="btn sm ghost" data-action="dm" data-user="${esc(p.author_id)}" data-asset="${esc(p.asset_id)}">💬 Nhắn tin</button>`}
+      <button class="btn sm ghost" data-action="room" data-asset="${esc(p.asset_id)}">👥 Thảo luận</button>
+      ${mine ? "" : `<button class="btn sm ghost" data-action="report" data-type="POST" data-id="${esc(p.id)}">⚑ Báo cáo</button>`}
+      ${p.can_delete ? `<button class="btn sm danger" data-action="post-del" data-id="${esc(p.id)}">Xóa</button>` : ""}
+      ${state.me?.role === "ADMIN" && !mine ? `<button class="btn sm danger" data-action="adm-hide" data-id="${esc(p.id)}">Ẩn bài</button>` : ""}
+    </div></div>`;
+}
+
+async function viewCommunity(tab) {
+  const tabs = [
+    ["feed", "Bài viết"],
+    ["inbox", `Tin nhắn${state.chatUnread ? ` (${state.chatUnread})` : ""}`],
+  ];
+  let body = "";
+  if (tab === "inbox") {
+    if (!state.me) return needLogin();
+    const list = await api("/api/conversations");
+    body =
+      list
+        .map(
+          (c) => `<a class="card conv ${big(c.unread) > 0n ? "unread" : ""}" href="#/chat/${esc(c.id)}">
+          <div class="row"><b>${esc(c.title)}</b>${c.other_is_owner ? '<span class="pill st-ACTIVE">Chủ tài sản</span>' : ""}${c.contact_unlocked ? '<span class="pill st-FUNDING">Đã mở liên hệ</span>' : ""}${big(c.unread) > 0n ? `<span class="pill st-HALTED_PLANNING">${esc(c.unread)} mới</span>` : ""}</div>
+          ${c.asset ? `<div class="small muted">Về ${esc(c.asset.asset_code)} · ${esc(c.asset.title)}</div>` : ""}
+          ${c.last_message ? `<div class="small">${c.last_message.mine ? "Bạn: " : ""}${esc(c.last_message.body)}</div><div class="small muted">${esc(date(c.last_message.created_at))}</div>` : ""}</a>`,
+        )
+        .join("") || '<div class="card muted">Chưa có tin nhắn. Mở trang một tài sản và bấm “Nhắn chủ tài sản”, hoặc vào “Phòng thảo luận” để trò chuyện với các nhà đầu tư khác.</div>';
+  } else {
+    const [posts, me] = await Promise.all([api("/api/posts"), state.me ? api("/api/community/me") : null]);
+    const composer = me?.can_post
+      ? `<div class="card"><h3>Đăng bài giới thiệu tài sản</h3>
+          <form data-form="post">
+            <div class="field"><label>Tài sản</label><select name="asset_id">${me.listed_assets.map((a) => `<option value="${esc(a.id)}">${esc(a.asset_code)} · ${esc(a.title)}</option>`).join("")}</select></div>
+            <div class="field"><label>Nội dung (tối đa 3.000 ký tự)</label><textarea name="body" rows="4" maxlength="3000"></textarea></div>
+            <div class="field"><label>Ảnh JPEG/PNG (≤ 5 MB) hoặc video MP4/WebM (≤ ${esc(state.meta.max_video_mb ?? 30)} MB), tối đa 6 tệp</label><input name="files" type="file" multiple accept="image/jpeg,image/png,video/mp4,video/webm" /></div>
+            <p class="small muted">Ảnh được tự động xóa dữ liệu vị trí GPS/EXIF. Không chèn số điện thoại, địa chỉ, mã QR Zalo… vào ảnh/video: bài vi phạm sẽ bị ẩn.</p>
+            <button class="btn">Đăng bài</button></form></div>`
+      : state.me
+        ? '<div class="notice info small">Chỉ chủ tài sản đã được sàn duyệt niêm yết mới được đăng bài quảng bá. Bạn vẫn có thể trò chuyện trong phòng thảo luận và nhắn tin cho chủ tài sản.</div>'
+        : "";
+    body = `${RULE_NOTICE}${composer}${posts.map(postCard).join("") || '<div class="card muted">Chưa có bài viết.</div>'}`;
+  }
+  render(`<h2>Cộng đồng</h2><div class="tabs">${tabs.map(([k, l]) => `<a class="tab ${tab === k ? "active" : ""}" href="#/community/${k}">${l}</a>`).join("")}</div>${body}`);
+}
+
+function msgHtml(m, room) {
+  return `<div class="msg ${m.mine ? "mine" : ""}" data-seq="${esc(m.seq)}">
+    ${!m.mine && room ? `<div class="small"><b>${esc(m.sender_name)}</b>${m.sender_badge ? ` <span class="pill st-ACTIVE">${esc(m.sender_badge)}</span>` : ""}</div>` : ""}
+    <div class="pre">${esc(m.body)}</div>
+    <div class="small muted">${esc(date(m.created_at))}
+      ${m.mine ? "" : `${room ? ` · <a href="#" data-action="dm" data-user="${esc(m.sender_id)}">Nhắn riêng</a>` : ""} · <a href="#" data-action="report" data-type="MESSAGE" data-id="${esc(m.seq)}">Báo cáo</a>`}</div></div>`;
+}
+
+async function viewChat(id) {
+  if (!state.me) return needLogin();
+  const r = await api(`/api/conversations/${encodeURIComponent(id)}/messages`);
+  const c = r.conversation;
+  const room = c.kind === "ROOM";
+  let lastSeq = r.messages.at(-1)?.seq ?? 0;
+  const notice = c.contact_unlocked
+    ? '<div class="notice info small">✅ Một bên đã hoàn tất hợp đồng mua token tài sản của bên kia: hai bạn được phép trao đổi thông tin liên hệ trong cuộc trò chuyện này.</div>'
+    : RULE_NOTICE;
+  render(`<div class="row"><a class="btn sm ghost" href="#/community/inbox">← Tin nhắn</a><h2>${esc(c.title)}</h2></div>
+    ${c.asset ? `<div class="small muted">Tài sản: <a href="#/asset/${esc(c.asset.id)}">${esc(c.asset.asset_code)} · ${esc(c.asset.title)}</a></div>` : ""}
+    ${notice}
+    <div class="card chat-box" id="chat-box">${r.messages.map((m) => msgHtml(m, room)).join("") || '<div class="muted small" id="chat-empty">Chưa có tin nhắn.</div>'}</div>
+    <form data-form="msg" data-id="${esc(c.id)}" class="chat-form"><textarea name="body" rows="2" maxlength="2000" placeholder="Nhập tin nhắn…" required></textarea><button class="btn">Gửi</button></form>`);
+  const box = document.getElementById("chat-box");
+  box.scrollTop = box.scrollHeight;
+  const poll = async () => {
+    if (!document.getElementById("chat-box")) return;
+    const n = await api(`/api/conversations/${encodeURIComponent(id)}/messages?after=${lastSeq}`).catch(() => null);
+    if (!n?.messages.length) return;
+    document.getElementById("chat-empty")?.remove();
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    for (const m of n.messages) {
+      if (box.querySelector(`[data-seq="${CSS.escape(String(m.seq))}"]`)) continue;
+      box.insertAdjacentHTML("beforeend", msgHtml(m, room));
+    }
+    lastSeq = n.messages.at(-1).seq;
+    if (atBottom) box.scrollTop = box.scrollHeight;
+  };
+  state.chatPoll = poll;
+  state.poll = setInterval(poll, 4000);
+  if (state.chatUnread) refreshMe().then(navBar);
+}
+
+async function uploadFile(file) {
+  if (!["image/jpeg", "image/png", "video/mp4", "video/webm"].includes(file.type)) throw new Error(`${file.name}: chỉ nhận ảnh JPEG/PNG hoặc video MP4/WebM`);
+  const res = await fetch("/api/media", { method: "POST", headers: { "Content-Type": file.type, Authorization: `Bearer ${state.token}` }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(`${file.name}: ${data.error || `Lỗi ${res.status}`}`);
+  return data.id;
+}
+
 // ---------- xử lý sự kiện ----------
 const forms = {
+  async post(f) {
+    const files = [...f.files.files];
+    if (files.length > 6) throw new Error("Tối đa 6 ảnh/video mỗi bài");
+    const media_ids = [];
+    for (const [i, file] of files.entries()) {
+      toast(`Đang tải lên tệp ${i + 1}/${files.length}…`);
+      media_ids.push(await uploadFile(file));
+    }
+    await api("/api/posts", { method: "POST", body: { asset_id: f.asset_id.value, body: f.body.value, media_ids } });
+    toast("Đã đăng bài");
+    router();
+  },
+  async msg(f) {
+    const text = f.body.value.trim();
+    if (!text) return;
+    await api(`/api/conversations/${encodeURIComponent(f.dataset.id)}/messages`, { method: "POST", body: { body: text } });
+    f.body.value = "";
+    await state.chatPoll?.();
+    const box = document.getElementById("chat-box");
+    if (box) box.scrollTop = box.scrollHeight;
+  },
   async order(f) {
     const body = { asset_id: ts.form.assetId, side: ts.side, type: ts.type, quantity: f.qty.value.trim() };
     if (ts.type !== "MARKET") body.price = f.price.value.trim();
@@ -1125,6 +1293,46 @@ const forms = {
 };
 
 const actions = {
+  async dm(el) {
+    if (!state.me) {
+      location.hash = "#/account";
+      return;
+    }
+    const r = await api("/api/conversations", { method: "POST", body: { user_id: el.dataset.user, asset_id: el.dataset.asset || undefined } });
+    location.hash = `#/chat/${r.id}`;
+  },
+  async room(el) {
+    if (!state.me) {
+      location.hash = "#/account";
+      return;
+    }
+    const r = await api(`/api/assets/${encodeURIComponent(el.dataset.asset)}/room`, { method: "POST", body: {} });
+    location.hash = `#/chat/${r.id}`;
+  },
+  async report(el) {
+    if (!state.me) {
+      location.hash = "#/account";
+      return;
+    }
+    const reason = prompt("Lý do báo cáo (vd: để lại số điện thoại, mời giao dịch ngoài sàn, lừa đảo…)");
+    if (reason === null) return;
+    await api("/api/reports", { method: "POST", body: { target_type: el.dataset.type, target_id: el.dataset.id, reason } });
+    toast("Đã gửi báo cáo tới ban quản trị sàn");
+  },
+  async "post-del"(el) {
+    if (!confirm("Xóa bài viết này?")) return;
+    await api(`/api/posts/${encodeURIComponent(el.dataset.id)}/delete`, { method: "POST", body: {} });
+    router();
+  },
+  async "adm-hide"(el) {
+    if (!confirm("Ẩn bài viết vi phạm?")) return;
+    await api(`/api/admin/posts/${encodeURIComponent(el.dataset.id)}/hide`, { method: "POST", body: {} });
+    router();
+  },
+  async "adm-resolve"(el) {
+    await api(`/api/admin/reports/${encodeURIComponent(el.dataset.id)}/resolve`, { method: "POST", body: {} });
+    router();
+  },
   watch(el) {
     toggleWatch(el.dataset.id);
     el.classList.toggle("on");
