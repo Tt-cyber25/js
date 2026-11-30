@@ -126,6 +126,7 @@ function navBar() {
   const items = [
     ["#/board", "📊", "Bảng giá", (x) => x === "#/" || x.startsWith("#/board")],
     ["#/market", "🏛️", "Gọi vốn", (x) => x.startsWith("#/market") || x.startsWith("#/asset")],
+    ["#/shop", "🛍️", "Chợ", (x) => ["#/shop", "#/product", "#/cart", "#/orders", "#/merchant"].some((k) => x.startsWith(k))],
     ["#/trade", "⚡", "Giao dịch", (x) => x.startsWith("#/trade")],
     ["#/portfolio", "💼", "Tài sản", (x) => x.startsWith("#/portfolio") || x.startsWith("#/pay")],
     ["#/community", "💬", "Cộng đồng", (x) => x.startsWith("#/community") || x.startsWith("#/chat") || x.startsWith("#/live"), state.chatUnread],
@@ -199,6 +200,11 @@ async function router() {
     else if (path === "cert") await viewCert(arg[0]);
     else if (path === "community") await viewCommunity(arg[0] || "feed");
     else if (path === "chat") await viewChat(arg[0]);
+    else if (path === "shop") await viewShop(new URLSearchParams(qs));
+    else if (path === "product") await viewProduct(arg[0]);
+    else if (path === "cart") await viewCart();
+    else if (path === "orders") await viewOrders(arg[0] || "buyer");
+    else if (path === "merchant") await viewMerchant();
     else if (path === "live") await (arg[0] ? viewLiveRoom(arg[0]) : viewCommunity("live"));
     else render('<div class="card">Không tìm thấy trang.</div>');
   } catch (e) {
@@ -955,6 +961,7 @@ async function viewAdmin(tab) {
     ["kyc", `eKYC (${o.pending_kyc.length})`],
     ["batches", "Bảng kê chi"],
     ["spv", "SPV"],
+    ["shop", "Chợ"],
     ["reports", "Kiểm duyệt"],
     ["audit", "Nhật ký kiểm toán"],
   ];
@@ -998,6 +1005,25 @@ async function viewAdmin(tab) {
         <div class="field"><label>Ngân hàng lưu ký</label><input name="bank_custodian_name" required /></div>
         <div class="field"><label>URL chứng thư lưu ký</label><input name="custody_certificate_url" /></div>
         <button class="btn">Tạo SPV</button></form></div>`;
+  } else if (tab === "shop") {
+    const sh = await api("/api/admin/shop");
+    const ab = (act, id, label, extra = "", cls = "") => `<button class="btn sm ${cls}" data-action="${act}" data-id="${esc(id)}" ${extra}>${label}</button>`;
+    body = `<div class="grid three"><div class="card"><div class="small muted">Giá trị đơn hàng</div><div class="big">${vnd(sh.stats.gmv)}</div></div>
+        <div class="card"><div class="small muted">Sàn đang tạm giữ</div><div class="big">${vnd(sh.stats.escrow)}</div></div>
+        <div class="card"><div class="small muted">Doanh thu phí Chợ</div><div class="big">${vnd(sh.stats.fee_revenue)}</div></div></div>
+      <h3>Người bán</h3>${sh.merchants.map((m) => `<div class="card"><div class="row"><b>${esc(m.business_name)}</b>${pill(m.status === "VERIFIED" ? "ACTIVE" : m.status === "REJECTED" ? "HALTED_PLANNING" : "PENDING_REVIEW", m.status)}</div>
+        <div class="small">${esc(m.kind_label)} · ĐKKD ${esc(m.registration_no)} · MST ${esc(m.tax_code)} · ${esc(m.geo_label)} · chủ: ${esc(m.owner)} (${esc(m.email)})${m.vat_invoice ? " · tự xuất HĐ VAT" : ""}</div>
+        ${m.licenses.map((l) => `<div class="small">• ${esc(l.label)}: ${esc(l.number)} ${esc(l.issuer || "")}</div>`).join("")}
+        <div class="small muted">Đối chiếu số ĐKKD/MST trên Cổng thông tin quốc gia về đăng ký doanh nghiệp và tra cứu MST của cơ quan thuế trước khi duyệt.</div>
+        <div class="row">${m.status !== "VERIFIED" ? ab("adm-merchant", m.id, "Xác minh", 'data-ok="1"') : ""}${ab("adm-merchant", m.id, m.status === "VERIFIED" ? "Thu hồi xác minh" : "Chưa đạt", 'data-ok="0"', "danger")}</div></div>`).join("") || '<div class="card muted">Chưa có người bán.</div>'}
+      <h3>Sản phẩm chờ duyệt (ngành có điều kiện)</h3>${sh.pending_products.map((p) => `<div class="card"><b><a href="#/product/${esc(p.id)}">${esc(p.title)}</a></b> <span class="small muted">${esc(p.category_label)} › ${esc(p.subcategory_label)} · ${esc(p.merchant.business_name)}</span>
+        <div class="small">Chứng nhận: ${esc(p.cert_no || "—")} ${esc(p.cert_issuer || "")}</div>
+        <div class="row">${ab("adm-product", p.id, "Duyệt", 'data-ok="1"')}${ab("adm-product", p.id, "Từ chối", 'data-ok="0"', "danger")}</div></div>`).join("") || '<div class="card muted">Không có sản phẩm chờ duyệt.</div>'}
+      <h3>Khiếu nại đơn hàng</h3>${sh.disputes.map((o) => `<div class="card"><b>${esc(o.code)}</b> · ${esc(o.merchant_name)} · khách ${esc(o.buyer_name)} · ${vnd(o.total)}<div class="small">Lý do: ${esc(o.dispute_reason)}</div>
+        <div class="row">${ab("adm-dispute", o.id, "Hoàn tiền người mua", 'data-refund="1"', "danger")}${ab("adm-dispute", o.id, "Chuyển tiền người bán", 'data-refund="0"')}<button class="btn sm ghost" data-action="dm" data-user="${esc(o.buyer_id)}">Nhắn khách</button><button class="btn sm ghost" data-action="dm" data-user="${esc(o.seller_user_id)}">Nhắn người bán</button></div></div>`).join("") || '<div class="card muted">Không có khiếu nại.</div>'}
+      <h3>Yêu cầu đăng ký hộ kinh doanh</h3>${sh.hkd_requests.map((r) => `<div class="card"><b>${esc(r.data.business_name)}</b> · ${esc(r.data.owner_name)} (${esc(r.full_name)}, ${esc(r.email)})
+        <div class="small">Ngành: ${esc(r.data.business_line)} · ${esc(r.data.ward)}, ${esc(r.data.province)}${r.data.capital ? ` · vốn ${esc(r.data.capital)}` : ""}${r.data.note ? ` · ${esc(r.data.note)}` : ""}</div>
+        <div class="row">${r.status === "OPEN" ? ab("adm-hkd", r.id, "Đánh dấu đã xong") : pill("ACTIVE", "Đã xong")}<button class="btn sm ghost" data-action="dm" data-user="${esc(r.user_id)}">Nhắn người yêu cầu</button></div></div>`).join("") || '<div class="card muted">Chưa có yêu cầu.</div>'}`;
   } else if (tab === "reports") {
     const list = await api("/api/admin/reports");
     body =
@@ -1374,8 +1400,344 @@ async function viewLiveRoom(id) {
   await connectAll();
 }
 
+
+// ---------- Chợ hàng hóa & dịch vụ ----------
+let shopMeta = null;
+const getShopMeta = async () => (shopMeta ??= await api("/api/shop/meta"));
+const CART_KEY = "tvn_cart";
+const cart = () => JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+const saveCart = (c) => localStorage.setItem(CART_KEY, JSON.stringify(c));
+const ORDER_ST = { PAID: "Đã thanh toán · chờ giao", SHIPPED: "Đang giao / đã xác nhận", COMPLETED: "Hoàn tất", CANCELLED: "Đã hủy", DISPUTED: "Đang khiếu nại", REFUNDED: "Đã hoàn tiền" };
+const ORDER_PILL = { PAID: "PENDING_REVIEW", SHIPPED: "FUNDING", COMPLETED: "ACTIVE", CANCELLED: "DELISTED", DISPUTED: "HALTED_PLANNING", REFUNDED: "DELISTED" };
+const SHOP_FILTERS = ["category", "subcategory", "q", "province", "ward", "price_min", "price_max", "vat", "cert", "trace", "merchant_kind", "radius_km", "lat", "lng"];
+
+function productCard(p) {
+  const img = p.media.find((m) => m.kind === "IMAGE");
+  return `<a class="card asset-card" href="#/product/${esc(p.id)}">
+    ${img ? `<img class="pcover" loading="lazy" alt="" src="/api/media/${esc(img.id)}" />` : `<div class="cover"><span class="emoji">${esc(shopMeta.categories[p.category]?.icon || "🛍️")}</span></div>`}
+    <div class="asset-body">
+      <div class="small muted">${esc(p.subcategory_label)} · 📍 ${esc(p.geo_label)}${p.distance_km != null ? ` · ${esc(String(p.distance_km).replace(".", ","))} km` : ""}</div>
+      <h3>${esc(p.title)}</h3>
+      <div class="tags">${p.merchant.verified ? '<span class="tag">✔ Đã xác minh</span>' : ""}${p.has_vat ? '<span class="tag">Hóa đơn VAT</span>' : ""}${p.has_cert ? '<span class="tag">Có chứng nhận</span>' : ""}${p.has_trace ? '<span class="tag">Truy xuất nguồn gốc</span>' : ""}</div>
+      <div class="kv"><span>${esc(p.merchant.business_name)}</span><b>${p.kind === "LEAD" ? "Tư vấn" : vnd(p.price)}</b></div>
+    </div></a>`;
+}
+
+async function viewShop(qs) {
+  const meta = await getShopMeta();
+  const f = Object.fromEntries(SHOP_FILTERS.map((k) => [k, qs.get(k) || ""]));
+  const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+  const list = await api(`/api/shop/products?${params}`);
+  const link = (over) => `#/shop?${new URLSearchParams(Object.entries({ ...f, ...over }).filter(([, v]) => v))}`;
+  const cat = meta.categories[f.category];
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
+  const chk = (k, label) => `<label class="checkbox"><input type="checkbox" name="${k}" ${f[k] ? "checked" : ""} /> ${label}</label>`;
+  const n = cart().reduce((s, i) => s + i.qty, 0);
+  render(`
+    <section class="card">
+      <div class="row"><h1>Chợ hàng hóa & dịch vụ</h1><a class="btn sm ghost" href="#/cart">🛒 Giỏ hàng${n ? ` (${n})` : ""}</a><a class="btn sm ghost" href="#/orders">📦 Đơn hàng</a><a class="btn sm gold" href="#/merchant">🏪 Bán hàng</a></div>
+      <p class="small muted">Người bán là hộ kinh doanh / doanh nghiệp đã được sàn xác minh. Tiền hàng được sàn tạm giữ, chỉ chuyển cho người bán khi bạn xác nhận đã nhận hàng/dịch vụ. Chưa có hộ kinh doanh? <a href="#/merchant">Sàn hỗ trợ đăng ký</a>.</p>
+      <form data-form="shop-search">
+        <div class="row"><input name="q" placeholder="Tìm sản phẩm, dịch vụ, người bán…" value="${esc(f.q)}" /><button class="btn">Tìm</button></div>
+        <details class="filters" ${["province", "ward", "price_min", "price_max", "vat", "cert", "trace", "merchant_kind", "radius_km"].some((k) => f[k]) ? "open" : ""}><summary>Bộ lọc</summary>
+          <div class="grid">
+            ${cat ? `<div class="field"><label>Nhóm</label><select name="subcategory"><option value="">Tất cả ${esc(cat.label)}</option>${Object.entries(cat.subs).map(([k, d]) => opt(k, d.label, f.subcategory)).join("")}</select></div>` : ""}
+            <div class="field"><label>Tỉnh / thành phố</label><select name="province"><option value="">Tất cả</option>${state.meta.provinces.map((p) => opt(p, p, f.province)).join("")}</select></div>
+            <div class="field"><label>Xã / phường</label><input name="ward" value="${esc(f.ward)}" /></div>
+            <div class="field"><label>Giá từ (đ)</label><input name="price_min" type="number" min="0" value="${esc(f.price_min)}" /></div>
+            <div class="field"><label>Giá đến (đ)</label><input name="price_max" type="number" min="0" value="${esc(f.price_max)}" /></div>
+            <div class="field"><label>Người bán</label><select name="merchant_kind">${opt("", "Tất cả", f.merchant_kind)}${opt("HOUSEHOLD", "Hộ kinh doanh", f.merchant_kind)}${opt("COMPANY", "Doanh nghiệp", f.merchant_kind)}</select></div>
+            <div class="field"><label>Bán kính quanh tôi</label><select name="radius_km">${opt("", "Không giới hạn", f.radius_km)}${["2", "5", "10", "20", "50", "100"].map((k) => opt(k, `${k} km`, f.radius_km)).join("")}</select>
+              <input type="hidden" name="lat" value="${esc(f.lat)}" /><input type="hidden" name="lng" value="${esc(f.lng)}" /></div>
+          </div>
+          <div class="row">${chk("vat", "Xuất hóa đơn VAT")}${chk("cert", "Có giấy chứng nhận (ATTP, công bố…)")}${chk("trace", "Truy xuất nguồn gốc")}</div>
+          <div class="row"><button class="btn sm">Áp dụng</button><a class="btn sm ghost" href="${link({ province: "", ward: "", price_min: "", price_max: "", vat: "", cert: "", trace: "", merchant_kind: "", radius_km: "", lat: "", lng: "" })}">Xóa lọc</a></div>
+        </details>
+      </form>
+    </section>
+    <div class="chips">
+      <a class="chip ${f.category ? "" : "active"}" href="${link({ category: "", subcategory: "" })}">Tất cả</a>
+      ${Object.entries(meta.categories).map(([k, c]) => `<a class="chip ${f.category === k ? "active" : ""}" href="${link({ category: k, subcategory: "" })}">${c.icon} ${esc(c.label)}</a>`).join("")}
+    </div>
+    ${cat ? `<div class="chips">${Object.entries(cat.subs).map(([k, d]) => `<a class="chip ${f.subcategory === k ? "active" : ""}" href="${link({ subcategory: f.subcategory === k ? "" : k })}">${esc(d.label)}</a>`).join("")}</div>` : ""}
+    ${f.category === "HEALTH" ? `<div class="notice critical"><b>Cấp cứu?</b> Gọi ngay <a class="btn sm danger" href="tel:115">🚑 115</a> — không đặt dịch vụ qua sàn trong trường hợp khẩn cấp. Sàn chỉ bán thuốc không kê đơn; thuốc kê đơn cần đơn của bác sĩ tại nhà thuốc.</div>` : ""}
+    ${f.category === "FOOD" ? '<div class="notice info small">Thực phẩm phải có Giấy chứng nhận ATTP hoặc bản tự công bố; lọc “Truy xuất nguồn gốc” để xem hàng có mã truy xuất. Đặc sản địa phương: chọn nhóm “Đặc sản địa phương” và lọc theo tỉnh.</div>' : ""}
+    ${f.category === "INSURANCE" ? '<div class="notice info small">Sản phẩm bảo hiểm do doanh nghiệp/đại lý bảo hiểm được cấp phép cung cấp. Bấm “Đăng ký tư vấn” để trao đổi qua tin nhắn trên sàn; hợp đồng ký với doanh nghiệp bảo hiểm.</div>' : ""}
+    <p class="small muted">${list.length} kết quả</p>
+    <div class="grid three">${list.map(productCard).join("") || '<div class="card muted">Chưa có sản phẩm phù hợp.</div>'}</div>`);
+}
+
+async function viewProduct(id) {
+  await getShopMeta();
+  const p = await api(`/api/shop/products/${encodeURIComponent(id)}`);
+  const m = p.merchant;
+  const mine = state.me && state.me.id === p.seller_user_id;
+  const media = p.media
+    .map((x) => (x.kind === "VIDEO" ? `<video controls preload="metadata" playsinline src="/api/media/${esc(x.id)}"></video>` : `<img loading="lazy" alt="" src="/api/media/${esc(x.id)}" />`))
+    .join("");
+  const buy =
+    p.kind === "LEAD"
+      ? `<button class="btn block" data-action="consult" data-id="${esc(p.id)}">💬 Đăng ký tư vấn</button>`
+      : `<div class="row"><input id="qty" type="number" min="1" value="1" ${p.kind === "GOODS" ? `max="${esc(p.stock)}"` : ""} /><button class="btn gold" data-action="add-cart" data-id="${esc(p.id)}">${p.booking ? "📅 Đặt lịch" : p.kind === "SERVICE" ? "Đăng ký" : "🛒 Thêm vào giỏ"}</button></div>
+         ${p.kind === "GOODS" ? `<div class="small muted">Còn ${num(p.stock)} ${esc(p.unit)}</div>` : ""}`;
+  render(`
+    ${p.status !== "ACTIVE" ? `<div class="notice">Trạng thái: <b>${esc({ PENDING: "Chờ sàn duyệt", REJECTED: `Bị từ chối – ${p.review_note}`, HIDDEN: "Đang ẩn" }[p.status] ?? p.status)}</b></div>` : ""}
+    <div class="card">
+      <div class="small muted"><a href="#/shop?category=${esc(p.category)}">${esc(p.category_label)}</a> › <a href="#/shop?category=${esc(p.category)}&subcategory=${esc(p.subcategory)}">${esc(p.subcategory_label)}</a></div>
+      <h1>${esc(p.title)}</h1>
+      ${media ? `<div class="media-grid n${Math.min(p.media.length, 3)}">${media}</div>` : ""}
+      <div class="big">${p.kind === "LEAD" ? "Báo giá theo tư vấn" : `${vnd(p.price)} / ${esc(p.unit)}`}</div>
+      ${p.description ? `<p class="pre">${esc(p.description)}</p>` : ""}
+      ${p.cert_no ? `<div class="kv"><span>${esc(shopMeta.categories[p.category].subs[p.subcategory].cert || "Chứng nhận")}</span><b>${esc(p.cert_no)}${p.cert_issuer ? ` · ${esc(p.cert_issuer)}` : ""}</b></div>` : ""}
+      ${p.trace_code ? `<div class="kv"><span>Mã truy xuất nguồn gốc</span><b>${esc(p.trace_code)}</b></div>` : ""}
+      ${p.origin ? `<div class="kv"><span>Xuất xứ</span><b>${esc(p.origin)}</b></div>` : ""}
+      <div class="kv"><span>Hóa đơn VAT</span><b>${p.has_vat ? "Người bán tự xuất hóa đơn điện tử" : "Không"}</b></div>
+      ${p.home_visit ? '<div class="notice info small">Dịch vụ tại nhà: nhân viên y tế có chứng chỉ hành nghề đến địa chỉ bạn cung cấp khi đặt lịch. Địa chỉ chỉ người cung cấp dịch vụ của đơn này thấy.</div>' : ""}
+      ${p.category === "HEALTH" ? '<div class="notice critical small">Trường hợp cấp cứu hãy gọi <a href="tel:115"><b>115</b></a>.</div>' : ""}
+      ${mine ? "" : buy}
+    </div>
+    <div class="card"><h3>${m.verified ? "✔ " : ""}${esc(m.business_name)}</h3>
+      <div class="kv"><span>Loại hình</span><b>${esc(m.kind_label)}</b></div>
+      <div class="kv"><span>${m.kind === "HOUSEHOLD" ? "Số GCN đăng ký hộ kinh doanh" : "Mã số doanh nghiệp"}</span><b>${esc(m.registration_no)}</b></div>
+      <div class="kv"><span>Mã số thuế</span><b>${esc(m.tax_code)}</b></div>
+      <div class="kv"><span>Địa bàn</span><b>📍 ${esc(m.geo_label)}</b></div>
+      ${m.licenses.map((l) => `<div class="kv"><span>${esc(l.label)}</span><b>${esc(l.number)}${l.issuer ? ` · ${esc(l.issuer)}` : ""}</b></div>`).join("")}
+      <div class="kv"><span>Giao hàng</span><b>Trong nước ${vnd(m.ship_fee_domestic)}${m.ships_international ? ` · Quốc tế ${vnd(m.ship_fee_international)}` : ""}</b></div>
+      <div class="row">${mine ? "" : `<button class="btn sm ghost" data-action="dm" data-user="${esc(p.seller_user_id)}">💬 Nhắn người bán</button>`}<a class="btn sm ghost" href="#/shop?merchant_id=${esc(m.id)}">Xem gian hàng</a></div>
+      ${RULE_NOTICE}</div>`);
+}
+
+async function viewCart() {
+  if (!state.me) return needLogin();
+  const meta = await getShopMeta();
+  const items = cart();
+  const details = await Promise.all(items.map((i) => api(`/api/shop/products/${encodeURIComponent(i.product_id)}`).catch(() => null)));
+  const lines = items.map((i, k) => ({ ...i, p: details[k] })).filter((l) => l.p && l.p.status === "ACTIVE");
+  if (lines.length !== items.length) saveCart(lines.map(({ p, ...i }) => i));
+  if (!lines.length) return render('<div class="card"><h2>Giỏ hàng trống</h2><a class="btn" href="#/shop">Vào Chợ</a></div>');
+  const groups = Object.values(Object.groupBy ? Object.groupBy(lines, (l) => l.p.merchant.id) : lines.reduce((g, l) => ((g[l.p.merchant.id] ??= []).push(l), g), {}));
+  const needAddress = lines.some((l) => l.p.kind === "GOODS" || l.p.home_visit);
+  const needBooking = lines.some((l) => l.p.booking);
+  const anyVat = lines.some((l) => l.p.merchant.vat_invoice);
+  const intl = groups.every((g) => g[0].p.merchant.ships_international || !g.some((l) => l.p.kind === "GOODS"));
+  const wallet = await api("/api/wallet");
+  const sub = lines.reduce((s, l) => s + big(l.p.price) * BigInt(l.qty), 0n);
+  const ship = groups.reduce((s, g) => s + (g.some((l) => l.p.kind === "GOODS") ? big(g[0].p.merchant.ship_fee_domestic) : 0n), 0n);
+  render(`<h2>Giỏ hàng</h2>
+    ${groups
+      .map(
+        (g) => `<div class="card"><b>🏪 ${esc(g[0].p.merchant.business_name)}</b>
+        ${g.map((l) => `<div class="kv"><span><a href="#/product/${esc(l.p.id)}">${esc(l.p.title)}</a> × ${esc(l.qty)}</span><b>${vnd(big(l.p.price) * BigInt(l.qty))} <button class="btn sm ghost" data-action="cart-del" data-id="${esc(l.p.id)}">✕</button></b></div>`).join("")}</div>`,
+      )
+      .join("")}
+    <div class="card"><form data-form="checkout">
+      ${needAddress ? `<h3>${lines.some((l) => l.p.kind === "GOODS") ? "Giao hàng" : "Địa chỉ thực hiện dịch vụ"}</h3>
+        <div class="grid">
+          <div class="field"><label>Người nhận</label><input name="name" required maxlength="120" value="${esc(state.me.full_name)}" /></div>
+          <div class="field"><label>Số điện thoại nhận hàng</label><input name="phone" required maxlength="20" /></div>
+          <div class="field"><label>Địa chỉ đầy đủ</label><input name="address" required maxlength="300" /></div>
+          <div class="field"><label>Hình thức</label><select name="ship_method"><option value="DOMESTIC">Trong nước</option>${intl ? '<option value="INTERNATIONAL">Quốc tế</option>' : ""}</select></div>
+          <div class="field"><label>Quốc gia (giao quốc tế)</label><input name="country" maxlength="60" /></div>
+        </div>
+        <p class="small muted">Địa chỉ & số điện thoại chỉ người bán của đơn này, đơn vị vận chuyển và sàn được xem.</p>` : ""}
+      ${needBooking ? `<div class="field"><label>Thời gian hẹn</label><input name="appointment_at" type="datetime-local" required /></div>` : ""}
+      ${anyVat ? `<details><summary>Yêu cầu xuất hóa đơn VAT</summary><div class="grid">
+          <div class="field"><label>Tên đơn vị</label><input name="vat_company" maxlength="200" /></div>
+          <div class="field"><label>Mã số thuế</label><input name="vat_tax_code" maxlength="14" /></div>
+          <div class="field"><label>Địa chỉ trên hóa đơn</label><input name="vat_address" maxlength="300" /></div>
+          <div class="field"><label>Email nhận hóa đơn</label><input name="vat_email" type="email" maxlength="120" /></div></div></details>` : ""}
+      <div class="field"><label>Ghi chú cho người bán</label><input name="note" maxlength="500" /></div>
+      <div class="kv"><span>Tiền hàng</span><b>${vnd(sub)}</b></div>
+      <div class="kv"><span>Phí giao hàng (trong nước)</span><b>${vnd(ship)}</b></div>
+      <div class="kv"><span>Tổng thanh toán</span><b class="big">${vnd(sub + ship)}</b></div>
+      <div class="kv"><span>Số dư ví</span><b>${vnd(wallet.available)}</b></div>
+      ${big(wallet.available) < sub + ship ? '<div class="notice">Số dư ví chưa đủ. <a href="#/portfolio">Nạp tiền vào ví</a> (chuyển khoản VietQR) rồi quay lại.</div>' : ""}
+      <button class="btn gold block">Thanh toán từ ví (sàn tạm giữ tiền)</button></form></div>`);
+}
+
+async function viewOrders(as) {
+  if (!state.me) return needLogin();
+  const list = await api(`/api/shop/orders?as=${as}`);
+  const meta = await getShopMeta();
+  const b = (act, id, label, cls = "ghost") => `<button class="btn sm ${cls}" data-action="order-${act}" data-id="${esc(id)}">${label}</button>`;
+  render(`<h2>Đơn hàng</h2><div class="tabs"><a class="tab ${as === "buyer" ? "active" : ""}" href="#/orders/buyer">Tôi mua</a><a class="tab ${as === "merchant" ? "active" : ""}" href="#/orders/merchant">Tôi bán</a></div>
+    ${
+      list
+        .map(
+          (o) => `<div class="card"><div class="row"><b>${esc(o.code)}</b>${pill(ORDER_PILL[o.status], ORDER_ST[o.status])}<span class="small muted">${esc(date(o.created_at))}</span></div>
+          <div class="small">${as === "buyer" ? `🏪 ${esc(o.merchant_name)}` : `Khách: ${esc(o.buyer_name)}`}</div>
+          ${o.items.map((i) => `<div class="kv"><span>${esc(i.title)} × ${esc(i.qty)}</span><b>${vnd(big(i.price) * big(i.qty))}</b></div>`).join("")}
+          <div class="kv"><span>Phí giao hàng</span><b>${vnd(o.shipping_fee)}</b></div><div class="kv"><span>Tổng</span><b>${vnd(o.total)}</b></div>
+          ${as === "merchant" ? `<div class="kv"><span>Phí sàn</span><b>${vnd(o.platform_fee)}</b></div>` : ""}
+          ${o.appointment_at ? `<div class="kv"><span>Lịch hẹn</span><b>${esc(new Date(o.appointment_at).toLocaleString("vi-VN"))}</b></div>` : ""}
+          ${o.recipient?.address ? `<div class="kv"><span>Giao tới</span><b>${esc(o.recipient.name)} · ${esc(o.recipient.phone)} · ${esc(o.recipient.address)}${o.ship_method === "INTERNATIONAL" ? ` · ${esc(o.recipient.country)}` : ""}</b></div>` : ""}
+          ${o.carrier_label ? `<div class="kv"><span>Vận chuyển</span><b>${esc(o.carrier_label)} ${esc(o.tracking_no || "")}</b></div>` : ""}
+          ${o.vat_request ? `<div class="kv"><span>Yêu cầu hóa đơn VAT</span><b>${esc(o.vat_request.company)} · MST ${esc(o.vat_request.tax_code)}${as === "merchant" ? ` · ${esc(o.vat_request.address)} · ${esc(o.vat_request.email)}` : ""}</b></div>` : ""}
+          ${o.invoice_no ? `<div class="kv"><span>Hóa đơn</span><b>Số ${esc(o.invoice_no)}${o.invoice_lookup ? ` · mã tra cứu ${esc(o.invoice_lookup)}` : ""}</b></div>` : ""}
+          ${o.note ? `<div class="small muted">Ghi chú: ${esc(o.note)}</div>` : ""}
+          ${o.dispute_reason ? `<div class="notice small">Khiếu nại: ${esc(o.dispute_reason)}</div>` : ""}
+          <div class="row">
+            ${as === "merchant" && o.status === "PAID" ? `<form data-form="order-ship" data-id="${esc(o.id)}" class="row">${o.ship_method !== "NONE" ? `<select name="carrier">${Object.entries(meta.carriers[o.ship_method]).map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join("")}</select><input name="tracking_no" placeholder="Mã vận đơn" maxlength="60" />` : ""}<button class="btn sm">${o.ship_method === "NONE" ? "Xác nhận dịch vụ / lịch hẹn" : "Đã giao cho vận chuyển"}</button></form>` : ""}
+            ${as === "merchant" && ["PAID", "SHIPPED", "COMPLETED"].includes(o.status) && !o.invoice_no ? b("invoice", o.id, "Nhập số hóa đơn đã xuất") : ""}
+            ${as === "buyer" && o.status === "SHIPPED" ? b("confirm", o.id, "Đã nhận hàng / dịch vụ", "") + b("dispute", o.id, "Khiếu nại", "danger") : ""}
+            ${o.status === "PAID" ? b("cancel", o.id, "Hủy đơn", "danger") : ""}
+            <button class="btn sm ghost" data-action="dm" data-user="${esc(as === "buyer" ? o.seller_user_id : o.buyer_id)}">💬 Nhắn tin</button>
+          </div></div>`,
+        )
+        .join("") || '<div class="card muted">Chưa có đơn hàng.</div>'
+    }
+    <p class="small muted">Tiền được sàn tạm giữ cho tới khi người mua bấm “Đã nhận”. Quá 10 ngày kể từ khi giao mà không xác nhận hoặc khiếu nại, tiền tự chuyển cho người bán.</p>`);
+}
+
+async function viewMerchant() {
+  if (!state.me) return needLogin();
+  const meta = await getShopMeta();
+  const r = await api("/api/shop/merchant/me");
+  const m = r.merchant;
+  const MST = { PENDING: "Chờ sàn xác minh", VERIFIED: "Đã xác minh", REJECTED: "Chưa đạt" };
+  const lic = (i) => `<div class="row"><select name="lic_kind_${i}"><option value="">— Giấy phép ngành (nếu có) —</option>${Object.entries(meta.license_kinds).map(([k, l]) => `<option value="${k}" ${m?.licenses[i]?.kind === k ? "selected" : ""}>${esc(l)}</option>`).join("")}</select><input name="lic_no_${i}" placeholder="Số giấy phép" value="${esc(m?.licenses[i]?.number ?? "")}" /><input name="lic_issuer_${i}" placeholder="Cơ quan cấp" value="${esc(m?.licenses[i]?.issuer ?? "")}" /></div>`;
+  const subOpts = Object.entries(meta.categories)
+    .map(([ck, c]) => `<optgroup label="${esc(c.icon)} ${esc(c.label)}">${Object.entries(c.subs).map(([sk, d]) => `<option value="${ck}:${sk}">${esc(d.label)}${d.approval ? " (cần sàn duyệt)" : ""}</option>`).join("")}</optgroup>`)
+    .join("");
+  render(`<h2>Bán hàng trên TokenVN</h2>
+    ${state.me.kyc_status !== "VERIFIED" ? '<div class="notice">Bạn cần hoàn tất eKYC ở mục Tài khoản trước.</div>' : ""}
+    ${m ? `<div class="card"><div class="row"><h3>${esc(m.business_name)}</h3>${pill(m.status === "VERIFIED" ? "ACTIVE" : m.status === "REJECTED" ? "HALTED_PLANNING" : "PENDING_REVIEW", MST[m.status])}</div>${m.review_note ? `<div class="small">Ghi chú của sàn: ${esc(m.review_note)}</div>` : ""}
+      <div class="row"><a class="btn sm ghost" href="#/orders/merchant">📦 Đơn bán</a><a class="btn sm ghost" href="#/shop?merchant_id=${esc(m.id)}">Xem gian hàng</a></div></div>` : ""}
+    ${
+      m?.status === "VERIFIED"
+        ? `<div class="card"><h3>Đăng sản phẩm / dịch vụ</h3><form data-form="product">
+        <div class="field"><label>Ngành hàng</label><select name="catsub">${subOpts}</select></div>
+        <div class="field"><label>Tên sản phẩm / dịch vụ</label><input name="title" required maxlength="200" /></div>
+        <div class="field"><label>Mô tả</label><textarea name="description" maxlength="5000"></textarea></div>
+        <div class="grid">
+          <div class="field"><label>Giá (đ)</label><input name="price" type="number" min="0" required /></div>
+          <div class="field"><label>Đơn vị</label><input name="unit" maxlength="20" placeholder="cái, hộp, khóa, lượt…" /></div>
+          <div class="field"><label>Tồn kho (hàng hóa)</label><input name="stock" type="number" min="0" value="0" /></div>
+          <div class="field"><label>Số chứng nhận (ATTP / công bố / lưu hành)</label><input name="cert_no" maxlength="80" /></div>
+          <div class="field"><label>Cơ quan cấp</label><input name="cert_issuer" maxlength="120" /></div>
+          <div class="field"><label>Mã truy xuất nguồn gốc</label><input name="trace_code" maxlength="120" /></div>
+          <div class="field"><label>Xuất xứ (tỉnh / quốc gia)</label><input name="origin" maxlength="120" /></div>
+        </div>
+        ${m.vat_invoice ? '<label class="checkbox"><input type="checkbox" name="has_vat" checked /> Tự xuất hóa đơn VAT cho sản phẩm này</label>' : ""}
+        <label class="checkbox"><input type="checkbox" name="otc_confirm" /> (Thuốc tây) Tôi xác nhận đây là thuốc không kê đơn</label>
+        <div class="field"><label>Ảnh JPEG/PNG hoặc video MP4/WebM, tối đa 8 tệp</label><input name="files" type="file" multiple accept="image/jpeg,image/png,video/mp4,video/webm" /></div>
+        <p class="small muted">Không ghi số điện thoại, Zalo, địa chỉ cụ thể trong tên/mô tả. Ngành dược, y tế, bảo hiểm cần sàn duyệt trước khi hiển thị.</p>
+        <button class="btn gold">Đăng bán</button></form></div>`
+        : ""
+    }
+    ${r.products.length ? `<div class="card"><h3>Sản phẩm của tôi</h3>${r.products.map((p) => `<div class="kv"><span><a href="#/product/${esc(p.id)}">${esc(p.title)}</a> <span class="small muted">${esc(p.subcategory_label)}</span></span><b>${pill(p.status === "ACTIVE" ? "ACTIVE" : p.status === "PENDING" ? "PENDING_REVIEW" : "DELISTED", { ACTIVE: "Đang bán", PENDING: "Chờ duyệt", REJECTED: "Bị từ chối", HIDDEN: "Đang ẩn" }[p.status])} ${p.status === "ACTIVE" ? `<button class="btn sm ghost" data-action="prod-hide" data-id="${esc(p.id)}">Ẩn</button>` : p.status === "HIDDEN" ? `<button class="btn sm ghost" data-action="prod-show" data-id="${esc(p.id)}">Mở bán</button>` : ""}</b></div>`).join("")}</div>` : ""}
+    <div class="card"><h3>${m ? "Cập nhật hồ sơ người bán (sàn sẽ xác minh lại)" : "Đăng ký người bán"}</h3>
+      <p class="small muted">Bắt buộc là hộ kinh doanh hoặc doanh nghiệp. Cửa hàng tự xuất hóa đơn điện tử (VNPT, Viettel, MISA…) hãy đánh dấu để khách lọc được “có hóa đơn VAT”.</p>
+      <form data-form="merchant">
+        <div class="grid">
+          <div class="field"><label>Loại hình</label><select name="kind"><option value="HOUSEHOLD" ${m?.kind === "HOUSEHOLD" ? "selected" : ""}>Hộ kinh doanh</option><option value="COMPANY" ${m?.kind === "COMPANY" ? "selected" : ""}>Doanh nghiệp</option></select></div>
+          <div class="field"><label>Tên hộ kinh doanh / doanh nghiệp</label><input name="business_name" required maxlength="150" value="${esc(m?.business_name ?? "")}" /></div>
+          <div class="field"><label>Số GCN đăng ký hộ KD / mã số DN</label><input name="registration_no" required maxlength="50" value="${esc(m?.registration_no ?? "")}" /></div>
+          <div class="field"><label>Mã số thuế</label><input name="tax_code" required maxlength="14" value="${esc(m?.tax_code ?? "")}" /></div>
+          <div class="field"><label>Tỉnh / thành phố</label><input name="province" list="prov-list2" required value="${esc(m?.geo_label?.split(", ").at(-1) ?? "")}" /><datalist id="prov-list2">${state.meta.provinces.map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist></div>
+          <div class="field"><label>Xã / phường</label><input name="ward" required value="${esc(m?.geo_label?.split(", ")[0] ?? "")}" /></div>
+          <div class="field"><label>Phí giao trong nước (đ/đơn)</label><input name="ship_fee_domestic" type="number" min="0" value="${esc(m?.ship_fee_domestic ?? 30000)}" /></div>
+          <div class="field"><label>Phí giao quốc tế (đ/đơn)</label><input name="ship_fee_international" type="number" min="0" value="${esc(m?.ship_fee_international ?? 0)}" /></div>
+          <div class="field"><label>Đơn vị hóa đơn điện tử</label><input name="einvoice_provider" maxlength="80" value="${esc(m?.einvoice_provider ?? "")}" placeholder="vd: VNPT, Viettel, MISA" /></div>
+        </div>
+        <div class="field"><label>Vị trí gần đúng (lọc theo bán kính)</label><div class="row"><input name="lat" type="number" step="0.01" placeholder="Vĩ độ" /><input name="lng" type="number" step="0.01" placeholder="Kinh độ" /><button type="button" class="btn sm ghost" data-action="fill-pos">📍 Lấy vị trí</button></div></div>
+        <label class="checkbox"><input type="checkbox" name="vat_invoice" ${m?.vat_invoice ? "checked" : ""} /> Tự xuất hóa đơn VAT (hóa đơn điện tử)</label>
+        <label class="checkbox"><input type="checkbox" name="ships_international" ${m?.ships_international ? "checked" : ""} /> Nhận giao hàng quốc tế</label>
+        <h3>Giấy phép ngành có điều kiện</h3>${lic(0)}${lic(1)}${lic(2)}
+        <button class="btn">${m ? "Gửi cập nhật" : "Gửi hồ sơ người bán"}</button></form></div>
+    <div class="card"><h3>Chưa có hộ kinh doanh? Sàn hỗ trợ đăng ký</h3>
+      <p class="small muted">Sàn liên kết đơn vị dịch vụ làm thủ tục đăng ký hộ kinh doanh tại UBND cấp xã. Gửi thông tin, sàn sẽ liên hệ qua thông báo/tin nhắn trên ứng dụng để báo phí và hồ sơ cần chuẩn bị.</p>
+      ${r.hkd_requests.map((x) => `<div class="kv"><span>${esc(x.data.business_name)} · ${esc(date(x.created_at))}</span><b>${x.status === "DONE" ? "Đã xong" : "Đang xử lý"}</b></div>`).join("")}
+      <form data-form="hkd"><div class="grid">
+        <div class="field"><label>Họ tên chủ hộ</label><input name="owner_name" required maxlength="120" value="${esc(state.me.full_name)}" /></div>
+        <div class="field"><label>Tên hộ kinh doanh dự kiến</label><input name="business_name" required maxlength="150" /></div>
+        <div class="field"><label>Ngành nghề</label><input name="business_line" required maxlength="300" placeholder="vd: bán lẻ quần áo, giày dép" /></div>
+        <div class="field"><label>Vốn kinh doanh</label><input name="capital" maxlength="40" /></div>
+        <div class="field"><label>Tỉnh / thành phố</label><input name="province" required list="prov-list2" /></div>
+        <div class="field"><label>Xã / phường</label><input name="ward" required /></div></div>
+        <div class="field"><label>Ghi chú</label><input name="note" maxlength="500" /></div>
+        <button class="btn ghost">Gửi yêu cầu đăng ký hộ kinh doanh</button></form></div>`);
+}
+
 // ---------- xử lý sự kiện ----------
 const forms = {
+  async "shop-search"(f) {
+    const cur = new URLSearchParams(location.hash.split("?")[1] || "");
+    const next = new URLSearchParams();
+    for (const k of ["category", "merchant_id"]) if (cur.get(k)) next.set(k, cur.get(k));
+    for (const k of ["q", "subcategory", "province", "ward", "price_min", "price_max", "merchant_kind", "radius_km"]) {
+      const v = f[k]?.value.trim();
+      if (v) next.set(k, v);
+    }
+    for (const k of ["vat", "cert", "trace"]) if (f[k].checked) next.set(k, "1");
+    if (next.get("radius_km")) {
+      const pos = f.lat.value ? { lat: f.lat.value, lng: f.lng.value } : await myPosition();
+      next.set("lat", pos.lat);
+      next.set("lng", pos.lng);
+    }
+    location.hash = `#/shop?${next}`;
+  },
+  async checkout(f) {
+    const v = (k) => f[k]?.value.trim() ?? "";
+    const body = {
+      items: cart().map((i) => ({ product_id: i.product_id, qty: i.qty })),
+      ship_method: v("ship_method") || "DOMESTIC",
+      recipient: { name: v("name"), phone: v("phone"), address: v("address"), country: v("country") },
+      appointment_at: v("appointment_at") ? new Date(v("appointment_at")).toISOString() : undefined,
+      vat_request: v("vat_tax_code") ? { company: v("vat_company"), tax_code: v("vat_tax_code"), address: v("vat_address"), email: v("vat_email") } : undefined,
+      note: v("note"),
+    };
+    const r = await api("/api/shop/checkout", { method: "POST", body });
+    saveCart([]);
+    toast(`Đã thanh toán ${r.orders.length} đơn hàng. Sàn đang tạm giữ tiền.`);
+    location.hash = "#/orders/buyer";
+  },
+  async "order-ship"(f) {
+    await api(`/api/shop/orders/${encodeURIComponent(f.dataset.id)}/ship`, { method: "POST", body: { carrier: f.carrier?.value, tracking_no: f.tracking_no?.value.trim() } });
+    router();
+  },
+  async merchant(f) {
+    const licenses = [0, 1, 2].map((i) => ({ kind: f[`lic_kind_${i}`].value, number: f[`lic_no_${i}`].value.trim(), issuer: f[`lic_issuer_${i}`].value.trim() })).filter((l) => l.kind && l.number);
+    const v = (k) => f[k].value.trim();
+    await api("/api/shop/merchant", {
+      method: "POST",
+      body: {
+        kind: v("kind"), business_name: v("business_name"), registration_no: v("registration_no"), tax_code: v("tax_code"),
+        province: v("province"), ward: v("ward"), lat: v("lat"), lng: v("lng"),
+        ship_fee_domestic: v("ship_fee_domestic") || "0", ship_fee_international: v("ship_fee_international") || "0",
+        einvoice_provider: v("einvoice_provider"), vat_invoice: f.vat_invoice.checked, ships_international: f.ships_international.checked, licenses,
+      },
+    });
+    toast("Đã gửi hồ sơ, chờ sàn xác minh");
+    router();
+  },
+  async product(f) {
+    const [category, subcategory] = f.catsub.value.split(":");
+    const files = [...f.files.files];
+    if (files.length > 8) throw new Error("Tối đa 8 tệp");
+    const media_ids = [];
+    for (const [i, file] of files.entries()) {
+      toast(`Đang tải lên tệp ${i + 1}/${files.length}…`);
+      media_ids.push(await uploadFile(file));
+    }
+    const v = (k) => f[k].value.trim();
+    const r = await api("/api/shop/products", {
+      method: "POST",
+      body: {
+        category, subcategory, title: v("title"), description: v("description"), price: v("price") || "0", unit: v("unit"), stock: v("stock") || "0",
+        cert_no: v("cert_no"), cert_issuer: v("cert_issuer"), trace_code: v("trace_code"), origin: v("origin"),
+        has_vat: f.has_vat?.checked === true, otc_confirm: f.otc_confirm.checked, media_ids,
+      },
+    });
+    toast(r.status === "PENDING" ? "Đã gửi, chờ sàn duyệt" : "Đã đăng bán");
+    router();
+  },
+  async hkd(f) {
+    const v = (k) => f[k].value.trim();
+    await api("/api/shop/hkd-requests", { method: "POST", body: { owner_name: v("owner_name"), business_name: v("business_name"), business_line: v("business_line"), capital: v("capital"), province: v("province"), ward: v("ward"), note: v("note") } });
+    toast("Đã gửi yêu cầu. Sàn sẽ liên hệ qua thông báo trên ứng dụng.");
+    router();
+  },
   async "live-create"(f) {
     const r = await api("/api/live", { method: "POST", body: { kind: f.kind.value, asset_id: f.asset_id.value, title: f.title.value } });
     location.hash = `#/live/${r.id}`;
@@ -1588,6 +1950,85 @@ const forms = {
 };
 
 const actions = {
+  "add-cart"(el) {
+    if (!state.me) {
+      location.hash = "#/account";
+      return;
+    }
+    const qty = Math.max(1, Number(document.getElementById("qty")?.value || 1) | 0);
+    const c = cart();
+    const cur = c.find((i) => i.product_id === el.dataset.id);
+    if (cur) cur.qty += qty;
+    else c.push({ product_id: el.dataset.id, qty });
+    saveCart(c);
+    toast("Đã thêm vào giỏ");
+    location.hash = "#/cart";
+  },
+  "cart-del"(el) {
+    saveCart(cart().filter((i) => i.product_id !== el.dataset.id));
+    router();
+  },
+  async consult(el) {
+    if (!state.me) {
+      location.hash = "#/account";
+      return;
+    }
+    const r = await api(`/api/shop/products/${encodeURIComponent(el.dataset.id)}/consult`, { method: "POST", body: {} });
+    location.hash = `#/chat/${r.id}`;
+  },
+  async "order-confirm"(el) {
+    if (!confirm("Xác nhận đã nhận đủ hàng / dịch vụ? Tiền sẽ được chuyển cho người bán.")) return;
+    await api(`/api/shop/orders/${encodeURIComponent(el.dataset.id)}/confirm`, { method: "POST", body: {} });
+    router();
+  },
+  async "order-cancel"(el) {
+    if (!confirm("Hủy đơn này? Tiền sẽ được hoàn về ví người mua.")) return;
+    await api(`/api/shop/orders/${encodeURIComponent(el.dataset.id)}/cancel`, { method: "POST", body: {} });
+    router();
+  },
+  async "order-dispute"(el) {
+    const reason = prompt("Lý do khiếu nại (sàn sẽ giữ tiền tới khi xử lý xong)");
+    if (!reason) return;
+    await api(`/api/shop/orders/${encodeURIComponent(el.dataset.id)}/dispute`, { method: "POST", body: { reason } });
+    router();
+  },
+  async "order-invoice"(el) {
+    const invoice_no = prompt("Số hóa đơn điện tử đã xuất");
+    if (!invoice_no) return;
+    const invoice_lookup = prompt("Mã tra cứu hóa đơn (nếu có)") || "";
+    await api(`/api/shop/orders/${encodeURIComponent(el.dataset.id)}/invoice`, { method: "POST", body: { invoice_no, invoice_lookup } });
+    router();
+  },
+  async "prod-hide"(el) {
+    await api(`/api/shop/products/${encodeURIComponent(el.dataset.id)}/hide`, { method: "POST", body: {} });
+    router();
+  },
+  async "prod-show"(el) {
+    await api(`/api/shop/products/${encodeURIComponent(el.dataset.id)}/show`, { method: "POST", body: {} });
+    router();
+  },
+  async "adm-merchant"(el) {
+    const ok = el.dataset.ok === "1";
+    const note = ok ? "" : prompt("Lý do chưa đạt / giấy tờ cần bổ sung") || "";
+    await api(`/api/admin/shop/merchants/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: { approve: ok, note } });
+    router();
+  },
+  async "adm-product"(el) {
+    const ok = el.dataset.ok === "1";
+    const note = ok ? "" : prompt("Lý do từ chối") || "";
+    await api(`/api/admin/shop/products/${encodeURIComponent(el.dataset.id)}`, { method: "POST", body: { approve: ok, note } });
+    router();
+  },
+  async "adm-dispute"(el) {
+    const refund = el.dataset.refund === "1";
+    if (!confirm(refund ? "Hoàn tiền cho người mua?" : "Chuyển tiền cho người bán?")) return;
+    await api(`/api/admin/shop/orders/${encodeURIComponent(el.dataset.id)}/resolve`, { method: "POST", body: { refund } });
+    router();
+  },
+  async "adm-hkd"(el) {
+    await api(`/api/admin/shop/hkd/${encodeURIComponent(el.dataset.id)}/done`, { method: "POST", body: {} });
+    router();
+  },
   async "start-call"(el) {
     const r = await api(`/api/conversations/${encodeURIComponent(el.dataset.id)}/call`, { method: "POST", body: {} });
     location.hash = `#/live/${r.id}`;

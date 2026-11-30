@@ -14,6 +14,7 @@ import { openDb } from "./db.js";
 import { PROVINCES, distanceKm, geoLabel, sameText } from "./geo.js";
 import { createLedger } from "./ledger.js";
 import { createLive } from "./live.js";
+import { CARRIERS, LICENSE_KINDS, SHOP_CATEGORIES, createShop } from "./shop.js";
 import { createSocial } from "./social.js";
 
 const PUBLIC_DIR = join(ROOT, "public");
@@ -55,6 +56,9 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   const ex = ledger.exchange;
   const social = createSocial(db, { ...config, mediaDir: config.mediaDir ?? mkdtempSync(join(tmpdir(), "tokenvn-media-")) });
   const live = createLive({ db, social, config });
+  const shop = createShop({ db, config, social, ex });
+  social.hooks.canUpload.push((u) => shop.isVerifiedMerchant(u));
+  social.hooks.unlock.push((a, b) => shop.boughtFromMerchant(a, b));
 
   // Luồng dữ liệu thị trường thời gian thực (Server-Sent Events): báo mã tài sản vừa thay đổi
   const streams = new Set();
@@ -422,7 +426,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route(
     "POST",
     "/api/media",
-    { auth: true, binary: true, maxBody: (config.maxVideoMb ?? 30) * 1024 * 1024, before: (user) => social.requirePoster(user) },
+    { auth: true, binary: true, maxBody: (config.maxVideoMb ?? 30) * 1024 * 1024, before: (user) => social.requireUploader(user) },
     ({ user, raw, req }) => {
       rateLimit(`media:${user.id}`, 60, 60 * 60 * 1000);
       return social.uploadMedia(user, req.headers["content-type"], raw);
@@ -473,6 +477,30 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
     return { ...r, active_call: live.activeCallFor(r.conversation.id) };
   });
   route("POST", "/api/conversations/:id/call", { auth: true }, ({ user, params }) => live.startCall(user, params.id));
+
+  // ---------------- CHỢ HÀNG HÓA & DỊCH VỤ ----------------
+  route("GET", "/api/shop/meta", {}, () => ({ categories: SHOP_CATEGORIES, carriers: CARRIERS, license_kinds: LICENSE_KINDS, fee_bps: config.shopFeeBps ?? 300 }));
+  route("GET", "/api/shop/products", {}, ({ query }) => shop.listProducts(query));
+  route("GET", "/api/shop/products/:id", { optionalAuth: true }, ({ user, params }) => shop.getProduct(user, params.id));
+  route("POST", "/api/shop/products", { auth: true }, ({ user, body }) => shop.createProduct(user, body));
+  route("POST", "/api/shop/products/:id/hide", { auth: true }, ({ user, params }) => {
+    shop.setProductStatus(user, params.id, "HIDDEN");
+    return { ok: true };
+  });
+  route("POST", "/api/shop/products/:id/show", { auth: true }, ({ user, params }) => {
+    shop.setProductStatus(user, params.id, "ACTIVE");
+    return { ok: true };
+  });
+  route("POST", "/api/shop/products/:id/consult", { auth: true }, ({ user, params }) => shop.requestConsult(user, params.id));
+  route("GET", "/api/shop/merchant/me", { auth: true }, ({ user }) => shop.myMerchant(user));
+  route("POST", "/api/shop/merchant", { auth: true }, ({ user, body }) => shop.registerMerchant(user, body));
+  route("POST", "/api/shop/hkd-requests", { auth: true }, ({ user, body }) => {
+    rateLimit(`hkd:${user.id}`, 5, 24 * 60 * 60 * 1000);
+    return shop.requestHkdRegistration(user, body);
+  });
+  route("POST", "/api/shop/checkout", { auth: true }, ({ user, body }) => shop.checkout(user, body));
+  route("GET", "/api/shop/orders", { auth: true }, ({ user, query }) => shop.listOrders(user, query.get("as")));
+  route("POST", "/api/shop/orders/:id/:action", { auth: true }, ({ user, params, body }) => shop.orderAction(user, params.id, params.action, body));
 
   // ---------------- LIVE / HỌP CHỢ / GỌI VIDEO ----------------
   route("GET", "/api/live", {}, () => live.list());
@@ -571,6 +599,23 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   });
   route("POST", "/api/admin/batches/:id/paid", admin, ({ user, params }) => {
     ledger.markBatchPaid(user.id, params.id);
+    return { ok: true };
+  });
+  route("GET", "/api/admin/shop", admin, () => shop.adminOverview());
+  route("POST", "/api/admin/shop/merchants/:id", admin, ({ user, params, body }) => {
+    shop.reviewMerchant(user, params.id, body.approve === true, body.note);
+    return { ok: true };
+  });
+  route("POST", "/api/admin/shop/products/:id", admin, ({ user, params, body }) => {
+    shop.reviewProduct(user, params.id, body.approve === true, body.note);
+    return { ok: true };
+  });
+  route("POST", "/api/admin/shop/orders/:id/resolve", admin, ({ user, params, body }) => {
+    shop.resolveDispute(user, params.id, body.refund === true);
+    return { ok: true };
+  });
+  route("POST", "/api/admin/shop/hkd/:id/done", admin, ({ user, params }) => {
+    shop.markHkdDone(user, params.id);
     return { ok: true };
   });
   route("GET", "/api/admin/reports", admin, () => social.listReports());
@@ -686,12 +731,12 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
     }
   }
 
-  return { handler, db, ledger };
+  return { handler, db, ledger, shop };
 }
 
 // Chạy trực tiếp: node src/server.js
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const { handler, ledger, db } = createApp();
+  const { handler, ledger, db, shop } = createApp();
   if (!db.get("SELECT 1 FROM users LIMIT 1")) {
     if (defaultConfig.isProd) {
       // Production: KHÔNG tạo tài khoản demo có mật khẩu công khai; chỉ tạo 1 admin từ biến môi trường
@@ -706,7 +751,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       console.log(`Đã tạo tài khoản quản trị ${email}.`);
     } else {
       const { seed } = await import("./seed.js");
-      seed(ledger, db);
+      seed(ledger, db, shop);
       console.log("Đã khởi tạo dữ liệu mẫu (xem README để biết tài khoản demo).");
     }
   }
@@ -715,6 +760,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     try {
       ledger.expireStaleOrders();
       ledger.closeExpiredProposals();
+      shop.autoComplete();
     } catch (e) {
       console.error(e);
     }

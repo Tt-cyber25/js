@@ -5,7 +5,7 @@ import { hashPassword } from "./auth.js";
 
 export const DEMO_PASSWORD = "Demo@12345";
 
-export function seed(ledger, db) {
+export function seed(ledger, db, shop) {
   const mkUser = (full_name, email, role, cccd, bank) => {
     let u;
     if (role === "ADMIN") {
@@ -172,6 +172,64 @@ export function seed(ledger, db) {
       { id: at.id, sellers: [ownerB, inv2, inv3], buyers: [inv1, inv2, inv3, ownerA], drift: 0.006 },
     ],
   });
+  if (shop) seedShop(shop, ledger, db, { admin, ownerB, mkUser });
+}
+
+// Chợ hàng hóa & dịch vụ: người bán mẫu đã xác minh và sản phẩm mẫu
+function seedShop(shop, ledger, db, { admin, ownerB, mkUser }) {
+  const adminUser = { id: admin, role: "ADMIN" };
+  const user = (id) => db.get("SELECT * FROM users WHERE id = ?", id);
+  const merchant = (userId, input) => {
+    const m = shop.registerMerchant(user(userId), input);
+    shop.reviewMerchant(adminUser, m.id, true);
+    return userId;
+  };
+  const product = (userId, input) => {
+    const p = shop.createProduct(user(userId), input);
+    if (p.status === "PENDING") shop.reviewProduct(adminUser, p.id, true);
+  };
+  const clinic = mkUser("Phòng khám Đa khoa An Tâm (demo)", "phongkham@demo.vn", "INVESTOR", "001080000007", "0011000000007");
+  const insurer = mkUser("Đại lý Bảo hiểm Bình An (demo)", "baohiem@demo.vn", "INVESTOR", "001081000008", "0011000000008");
+  const school = mkUser("Trung tâm Học tốt (demo)", "giaoduc@demo.vn", "INVESTOR", "001082000009", "0011000000009");
+  for (const id of [clinic, insurer, school]) ledger.reviewKyc(admin, id, true);
+
+  merchant(ownerB, {
+    kind: "HOUSEHOLD", business_name: "Hộ kinh doanh Bích Phú Thọ", registration_no: "25A8-000123", tax_code: "0109999101",
+    province: "Phú Thọ", ward: "Phường Việt Trì", lat: 21.32, lng: 105.4, ship_fee_domestic: 30000, ship_fee_international: 450000, ships_international: true,
+  });
+  product(ownerB, { category: "FOOD", subcategory: "DAC_SAN", title: "Chè Long Cốc Phú Thọ – hộp 500g", description: "Chè búp hái tay, sao thủ công.", price: 180000, stock: 120, unit: "hộp", cert_no: "ATTP-PT-2025-0456", cert_issuer: "Sở Y tế Phú Thọ (demo)", trace_code: "VN-PT-CHE-2025-0001", origin: "Phú Thọ" });
+  product(ownerB, { category: "FOOD", subcategory: "DAC_SAN", title: "Bưởi Đoan Hùng – thùng 5 quả", description: "Bưởi đặc sản, hái trong tuần.", price: 250000, stock: 40, unit: "thùng", cert_no: "ATTP-PT-2025-0457", origin: "Phú Thọ" });
+  product(ownerB, { category: "FASHION", subcategory: "QUAN_AO", title: "Áo dài lụa tơ tằm", description: "May đo theo số đo, giao trong 7 ngày.", price: 1200000, stock: 15, unit: "bộ" });
+  product(ownerB, { category: "FASHION", subcategory: "MU_NON", title: "Nón lá bài thơ", description: "Nón lá thủ công, có in thơ.", price: 90000, stock: 60, unit: "chiếc" });
+
+  merchant(clinic, {
+    kind: "COMPANY", business_name: "Công ty TNHH Phòng khám Đa khoa An Tâm (demo)", registration_no: "0109999102", tax_code: "0109999102", vat_invoice: true, einvoice_provider: "VNPT Invoice",
+    province: "Hà Nội", ward: "Phường Cầu Giấy", lat: 21.03, lng: 105.79, ship_fee_domestic: 25000,
+    licenses: [{ kind: "KCB", number: "123/HNO-GPHĐ (demo)", issuer: "Sở Y tế Hà Nội" }, { kind: "GPP", number: "GPP-456/HN (demo)", issuer: "Sở Y tế Hà Nội" }],
+  });
+  product(clinic, { category: "HEALTH", subcategory: "KHAM_BENH", title: "Khám nội tổng quát với bác sĩ chuyên khoa", description: "Tây y. Đặt lịch, khám tại phòng khám.", price: 300000, unit: "lượt", has_vat: true });
+  product(clinic, { category: "HEALTH", subcategory: "KHAM_BENH", title: "Bắt mạch, châm cứu đông y", description: "Lương y có chứng chỉ hành nghề.", price: 250000, unit: "lượt", has_vat: true });
+  product(clinic, { category: "HEALTH", subcategory: "DIEU_DUONG", title: "Điều dưỡng chăm sóc tại nhà (2 giờ)", description: "Thay băng, tiêm truyền theo chỉ định, chăm sóc người cao tuổi.", price: 400000, unit: "lượt", has_vat: true });
+  product(clinic, { category: "HEALTH", subcategory: "HO_SINH", title: "Hộ sinh chăm sóc mẹ và bé sau sinh tại nhà", description: "Tắm bé, chăm sóc rốn, hướng dẫn cho con bú.", price: 450000, unit: "lượt", has_vat: true });
+  product(clinic, { category: "HEALTH", subcategory: "TPCN", title: "Viên uống bổ sung vitamin tổng hợp (demo)", description: "Thực phẩm này không phải là thuốc, không có tác dụng thay thế thuốc chữa bệnh.", price: 220000, stock: 80, unit: "hộp", cert_no: "12345/2025/ĐKSP (demo)", has_vat: true });
+
+  merchant(insurer, {
+    kind: "COMPANY", business_name: "Đại lý Bảo hiểm Bình An (demo)", registration_no: "0109999103", tax_code: "0109999103",
+    province: "TP. Hồ Chí Minh", ward: "Phường Sài Gòn", lat: 10.78, lng: 106.7,
+    licenses: [{ kind: "INSURANCE", number: "ĐL-7890 (demo)", issuer: "Doanh nghiệp bảo hiểm ủy quyền" }],
+  });
+  product(insurer, { category: "INSURANCE", subcategory: "SUC_KHOE", title: "Bảo hiểm sức khỏe gia đình", description: "Quyền lợi nội trú, ngoại trú. Đăng ký để được tư vấn qua tin nhắn trên sàn.", price: 0, unit: "gói" });
+  product(insurer, { category: "INSURANCE", subcategory: "XE", title: "Bảo hiểm vật chất ô tô", description: "Bồi thường sửa chữa chính hãng.", price: 0, unit: "gói" });
+
+  merchant(school, {
+    kind: "HOUSEHOLD", business_name: "Trung tâm Học tốt (demo)", registration_no: "01B8-004567", tax_code: "0109999104",
+    province: "Hà Nội", ward: "Phường Hoàn Kiếm", lat: 21.03, lng: 105.85,
+    licenses: [{ kind: "EDU", number: "GP-HĐGD-321 (demo)", issuer: "Sở GD&ĐT Hà Nội" }],
+  });
+  product(school, { category: "EDUCATION", subcategory: "ON_THI", title: "Ôn thi vào lớp 10 – Toán, Văn, Anh (3 tháng)", description: "Học online qua lớp trực tuyến của trung tâm.", price: 2400000, unit: "khóa" });
+  product(school, { category: "EDUCATION", subcategory: "HSG", title: "Bồi dưỡng học sinh giỏi Toán THCS", price: 3000000, unit: "khóa" });
+  product(school, { category: "EDUCATION", subcategory: "NGOAI_NGU", title: "Tiếng Anh giao tiếp cho người đi làm", price: 1800000, unit: "khóa" });
+  product(school, { category: "EDUCATION", subcategory: "TIN_HOC", title: "Tin học văn phòng – chứng chỉ ứng dụng CNTT cơ bản", price: 900000, unit: "khóa" });
 }
 
 // Tạo lịch sử khớp lệnh ~20 ngày + sổ lệnh chờ để bảng giá/biểu đồ có dữ liệu.

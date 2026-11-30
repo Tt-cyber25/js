@@ -213,6 +213,11 @@ export function stripPng(buf) {
 // ---------------- Nghiệp vụ ----------------
 export function createSocial(db, config) {
   db.exec(SOCIAL_SCHEMA);
+  if (!db.raw.prepare("PRAGMA table_info(media)").all().some((c) => c.name === "product_id")) {
+    db.exec("ALTER TABLE media ADD COLUMN product_id TEXT");
+  }
+  // Các module khác (Chợ) đăng ký thêm: ai được tải ảnh, và khi nào được mở khóa liên hệ
+  const hooks = { canUpload: [], unlock: [] };
   const mediaDir = config.mediaDir;
   mkdirSync(mediaDir, { recursive: true });
   const videoMax = (config.maxVideoMb ?? 30) * 1024 * 1024;
@@ -240,7 +245,12 @@ export function createSocial(db, config) {
       buyerId,
       buyerId,
     );
-  const contactUnlocked = (conv) => conv.kind === "DIRECT" && (boughtFrom(conv.user_a, conv.user_b) || boughtFrom(conv.user_b, conv.user_a));
+  const unlockedPair = (a, b) => boughtFrom(a, b) || hooks.unlock.some((f) => f(a, b));
+  const contactUnlocked = (conv) => conv.kind === "DIRECT" && (unlockedPair(conv.user_a, conv.user_b) || unlockedPair(conv.user_b, conv.user_a));
+  const canUpload = (user) => canPost(user) || hooks.canUpload.some((f) => f(user));
+  const requireUploader = (user) => {
+    if (!canUpload(user)) throw new HttpError(403, "Chỉ chủ tài sản đã niêm yết hoặc người bán đã xác minh mới được tải ảnh/video", "NOT_LISTED_OWNER");
+  };
 
   const blockedRecently = (userId) =>
     db.get(
@@ -266,14 +276,14 @@ export function createSocial(db, config) {
 
   // ----- Ảnh / video -----
   async function uploadMedia(user, declaredMime, buf) {
-    requirePoster(user);
+    requireUploader(user);
     const mime = String(declaredMime || "").split(";")[0].trim().toLowerCase();
     if (!MIME_OK[mime]) throw new HttpError(415, "Chỉ nhận ảnh JPEG/PNG hoặc video MP4/WebM");
     if (sniff(buf) !== mime) throw new HttpError(415, "Nội dung tệp không khớp định dạng khai báo");
     const kind = MIME_OK[mime];
     if (kind === "IMAGE" && buf.length > IMAGE_MAX) throw new HttpError(413, "Ảnh tối đa 5 MB");
     if (kind === "VIDEO" && buf.length > videoMax) throw new HttpError(413, `Video tối đa ${config.maxVideoMb ?? 30} MB`);
-    if (db.get("SELECT COUNT(*) AS n FROM media WHERE uploader_id = ? AND post_id IS NULL", user.id).n >= 20) {
+    if (db.get("SELECT COUNT(*) AS n FROM media WHERE uploader_id = ? AND post_id IS NULL AND product_id IS NULL", user.id).n >= 20) {
       throw new HttpError(429, "Quá nhiều tệp chưa đăng. Hãy đăng bài hoặc thử lại sau.");
     }
     let data = buf;
@@ -298,7 +308,11 @@ export function createSocial(db, config) {
   }
 
   const publicMedia = (id) =>
-    db.get("SELECT m.* FROM media m JOIN posts p ON p.id = m.post_id WHERE m.id = ? AND p.status = 'ACTIVE'", id);
+    db.get(
+      `SELECT m.* FROM media m LEFT JOIN posts p ON p.id = m.post_id LEFT JOIN shop_products sp ON sp.id = m.product_id
+        WHERE m.id = ? AND (p.status = 'ACTIVE' OR sp.status = 'ACTIVE')`,
+      id,
+    );
   const mediaPath = (id) => join(mediaDir, id);
 
   // ----- Bài viết -----
@@ -314,7 +328,7 @@ export function createSocial(db, config) {
     guardText(user.id, body, "posts", null);
     return db.tx(() => {
       for (const mid of ids) {
-        if (!db.get("SELECT 1 FROM media WHERE id = ? AND uploader_id = ? AND post_id IS NULL", mid, user.id)) {
+        if (!db.get("SELECT 1 FROM media WHERE id = ? AND uploader_id = ? AND post_id IS NULL AND product_id IS NULL", mid, user.id)) {
           throw new HttpError(400, "Tệp đính kèm không hợp lệ hoặc đã dùng");
         }
       }
@@ -540,6 +554,9 @@ export function createSocial(db, config) {
   }
 
   return {
+    hooks,
+    canUpload,
+    requireUploader,
     guardText,
     conversationFor,
     listedAssetsOf,

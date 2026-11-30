@@ -77,6 +77,19 @@ Tài khoản demo (mật khẩu `Demo@12345`): `admin@demo.vn`, `owner@demo.vn`,
 - Máy chủ chỉ làm tổng đài kết nối (SSE). Hình và tiếng đi thẳng giữa các thiết bị (mesh), nên số người bị giới hạn như trên. Muốn hàng trăm người xem cần thêm máy chủ media (SFU, ví dụ LiveKit).
 - Giọng nói và hình ảnh trên sóng **không lọc tự động được**. Chủ phiên hoặc quản trị kết thúc phiên khi có vi phạm.
 
+**Chợ hàng hóa & dịch vụ (mục 🛍️):**
+- **Người bán phải là hộ kinh doanh hoặc doanh nghiệp** đã eKYC và được sàn xác minh. Sàn đối chiếu số đăng ký kinh doanh và mã số thuế, ghi nhận cửa hàng **tự xuất hóa đơn điện tử VAT**. Ai chưa có hộ kinh doanh gửi yêu cầu **dịch vụ đăng ký hộ kinh doanh**, quản trị xử lý.
+- **Ngành hàng** (lọc theo ngành và nhóm):
+  - **Thời trang:** quần áo, giày dép, mũ nón, túi xách, phụ kiện.
+  - **Y tế · Dược · TPCN:** thuốc tây **không kê đơn**, đông y/dược liệu, TPCN, thiết bị y tế; **đặt khám bác sĩ** (tây y, đông y), **điều dưỡng / hộ sinh tại nhà** có đặt lịch. Cần giấy phép ngành và sàn duyệt từng sản phẩm. Luôn hiện nút **gọi cấp cứu 115**.
+  - **Bảo hiểm:** do doanh nghiệp/đại lý có giấy phép cung cấp, chỉ **đăng ký tư vấn** qua tin nhắn trên sàn, không thanh toán trên sàn.
+  - **Thực phẩm:** bắt buộc số Giấy chứng nhận ATTP hoặc bản tự công bố; có mã truy xuất nguồn gốc, xuất xứ, nhóm **đặc sản địa phương**.
+  - **Giáo dục:** ôn thi các cấp, bồi dưỡng HSG, tin học, công nghệ, ngoại ngữ.
+- **Bộ lọc:** ngành/nhóm, từ khóa, tỉnh, xã/phường, tầm giá, hộ kinh doanh/doanh nghiệp, có hóa đơn VAT, có chứng nhận, có truy xuất nguồn gốc, bán kính quanh người dùng.
+- **Đơn hàng:** giỏ hàng gom theo người bán, thanh toán bằng ví. **Sàn tạm giữ tiền** và chỉ chuyển cho người bán (trừ phí `SHOP_FEE_BPS`, mặc định 3% tiền hàng) khi khách bấm "Đã nhận", hoặc sau 10 ngày nếu khách không khiếu nại. Có hủy đơn hoàn tiền, khiếu nại để quản trị xử lý, yêu cầu xuất hóa đơn VAT (người bán nhập số hóa đơn và mã tra cứu).
+- **Vận chuyển:** trong nước (GHN, GHTK, Viettel Post, VNPost/EMS, J&T, Ninja Van, Ahamove, tự giao) và quốc tế (DHL, FedEx, UPS, EMS quốc tế). Người bán chọn đơn vị và nhập mã vận đơn. **Chưa kết nối API** của các hãng (tính phí, tạo vận đơn, tra hành trình tự động); cần hợp đồng và khóa API với từng hãng.
+- Địa chỉ và điện thoại nhận hàng chỉ người bán của đơn đó và sàn được xem. Người mua đã thanh toán đơn được trao đổi liên hệ với người bán trong tin nhắn riêng.
+
 **Quản trị:** duyệt eKYC, thẩm định và gán SPV, kết thúc gọi vốn (đạt Soft Cap thì mở khóa token và giải ngân cho chủ tài sản; không đạt thì hoàn 100%), chia cổ tức (xem trước, lấy từ quỹ dự phòng), tạm ngừng hoặc mở lại giao dịch, tất toán theo ma trận thoái vốn, thực hiện chuộc lại, bảng kê chi xuất CSV để duyệt thủ công trên app ngân hàng, xem nhật ký kiểm toán và kiểm tra chuỗi băm.
 
 ## Quy tắc nghiệp vụ đã cài đặt
@@ -112,6 +125,7 @@ src/exchange.js    SÀN: ví tiền, khớp lệnh, biên độ, lệnh dừng, 
 src/social.js      CỘNG ĐỒNG: bài viết, ảnh/video, phòng thảo luận, tin nhắn, bộ lọc thông tin liên hệ
 src/geo.js        địa bàn hành chính (34 tỉnh/thành), tọa độ làm tròn, khoảng cách
 src/live.js       live, live đôi, họp chợ, gọi video nhóm: tổng đài WebRTC
+src/shop.js       CHỢ: người bán, ngành hàng có điều kiện, giỏ hàng, tạm giữ tiền, vận chuyển, hóa đơn
 src/server.js      HTTP API + phục vụ PWA
 src/seed.js        dữ liệu mẫu
 public/            giao diện (HTML/CSS/JS thuần)
