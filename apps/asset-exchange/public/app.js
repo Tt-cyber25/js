@@ -128,7 +128,7 @@ function navBar() {
     ["#/market", "🏛️", "Gọi vốn", (x) => x.startsWith("#/market") || x.startsWith("#/asset")],
     ["#/trade", "⚡", "Giao dịch", (x) => x.startsWith("#/trade")],
     ["#/portfolio", "💼", "Tài sản", (x) => x.startsWith("#/portfolio") || x.startsWith("#/pay")],
-    ["#/community", "💬", "Cộng đồng", (x) => x.startsWith("#/community") || x.startsWith("#/chat"), state.chatUnread],
+    ["#/community", "💬", "Cộng đồng", (x) => x.startsWith("#/community") || x.startsWith("#/chat") || x.startsWith("#/live"), state.chatUnread],
   ];
   if (state.me?.role === "ADMIN") items.push(["#/admin", "🛡️", "Quản trị", (x) => x.startsWith("#/admin")]);
   items.push(["#/account", "👤", "Tài khoản", (x) => x.startsWith("#/account") || x.startsWith("#/list-asset")]);
@@ -177,6 +177,8 @@ async function router() {
   clearInterval(state.poll);
   state.onMarket = null;
   state.chatPoll = null;
+  state.liveCleanup?.();
+  state.liveCleanup = null;
   document.body.classList.remove("has-buybar");
   closeModal();
   const [pathPart, qs = ""] = location.hash.replace(/^#\/?/, "").split("?");
@@ -197,6 +199,7 @@ async function router() {
     else if (path === "cert") await viewCert(arg[0]);
     else if (path === "community") await viewCommunity(arg[0] || "feed");
     else if (path === "chat") await viewChat(arg[0]);
+    else if (path === "live") await (arg[0] ? viewLiveRoom(arg[0]) : viewCommunity("live"));
     else render('<div class="card">Không tìm thấy trang.</div>');
   } catch (e) {
     render(`<div class="card notice critical">${esc(e.message)}</div>`);
@@ -214,7 +217,7 @@ function assetCard(a) {
       <div class="row"><span class="code">${esc(a.asset_code)}</span>${pill(a.status)}</div>
     </div>
     <div class="asset-body">
-      <div class="small muted">${esc(t.label)} · ${esc(a.location)}</div>
+      <div class="small muted">${esc(t.label)} · 📍 ${esc(a.geo_label || a.location)}${a.distance_km != null ? ` · cách ${esc(String(a.distance_km).replace(".", ","))} km` : ""}</div>
       <h3>${esc(a.title)}</h3>
       <div class="tags">${a.tags.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}</div>
       <div class="kv"><span>Giá token</span><b>${vnd(a.last_price)}</b></div>
@@ -229,23 +232,60 @@ function assetCard(a) {
     </div></a>`;
 }
 
+const FILTER_KEYS = ["type", "q", "province", "ward", "price_min", "price_max", "valuation_min", "valuation_max", "radius_km", "lat", "lng"];
+let geoCache = null;
+
 async function viewMarket(qs) {
-  const type = qs.get("type") || "";
-  const q = qs.get("q") || "";
-  const list = await api(`/api/assets?${new URLSearchParams({ ...(type && { type }), ...(q && { q }) })}`);
+  const f = Object.fromEntries(FILTER_KEYS.map((k) => [k, qs.get(k) || ""]));
+  const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+  const [list, locs] = await Promise.all([api(`/api/assets?${params}`), geoCache ?? api("/api/assets-locations")]);
+  geoCache = locs;
   const types = Object.entries(state.meta.asset_types);
+  const withType = (type) => `#/market?${new URLSearchParams(Object.entries({ ...f, type }).filter(([, v]) => v))}`;
+  const active = ["province", "ward", "price_min", "price_max", "valuation_min", "valuation_max", "radius_km"].filter((k) => f[k]).length;
+  const provinces = [...new Set([...state.meta.provinces, ...locs.map((l) => l.province)])];
+  const wards = [...new Set(locs.filter((l) => !f.province || l.province === f.province).map((l) => l.ward).filter(Boolean))];
+  const opt = (v, label, cur) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(label)}</option>`;
   render(`
     <section class="card">
       <h1>Số hóa & đầu tư chia nhỏ tài sản thực</h1>
       <p class="muted small">Bất động sản, bằng sáng chế, công nghệ, tài sản trí tuệ, tác phẩm sáng tạo và đồ cổ — mỗi tài sản được đặt trong một Công ty SPV,
       tiền đi thẳng vào tài khoản phong tỏa ngân hàng, sổ cái minh bạch và có lưu vết kiểm toán.</p>
-      <form data-form="search" class="row"><input name="q" placeholder="Tìm theo tên, mã, địa điểm…" value="${esc(q)}" /><button class="btn">Tìm</button></form>
+      <form data-form="search">
+        <div class="row"><input name="q" placeholder="Tìm theo tên, mã, địa bàn…" value="${esc(f.q)}" /><button class="btn">Tìm</button></div>
+        <details class="filters" ${active ? "open" : ""}><summary>Bộ lọc${active ? ` (${active})` : ""}</summary>
+          <div class="grid">
+            <div class="field"><label>Tỉnh / thành phố</label><select name="province"><option value="">Tất cả</option>${provinces.map((p) => opt(p, p, f.province)).join("")}</select></div>
+            <div class="field"><label>Xã / phường</label><input name="ward" list="ward-list" value="${esc(f.ward)}" placeholder="vd: Bát Tràng" /><datalist id="ward-list">${wards.map((w) => `<option value="${esc(w)}"></option>`).join("")}</datalist></div>
+            <div class="field"><label>Giá token từ (đ)</label><input name="price_min" type="number" min="0" step="1000" value="${esc(f.price_min)}" /></div>
+            <div class="field"><label>Giá token đến (đ)</label><input name="price_max" type="number" min="0" step="1000" value="${esc(f.price_max)}" /></div>
+            <div class="field"><label>Định giá từ (đ)</label><input name="valuation_min" type="number" min="0" step="1000000" value="${esc(f.valuation_min)}" /></div>
+            <div class="field"><label>Định giá đến (đ)</label><input name="valuation_max" type="number" min="0" step="1000000" value="${esc(f.valuation_max)}" /></div>
+            <div class="field"><label>Bán kính quanh tôi</label><select name="radius_km">${opt("", "Không giới hạn", f.radius_km)}${["5", "10", "20", "50", "100", "200"].map((k) => opt(k, `${k} km`, f.radius_km)).join("")}</select>
+              <input type="hidden" name="lat" value="${esc(f.lat)}" /><input type="hidden" name="lng" value="${esc(f.lng)}" />
+              <div class="small muted">${f.lat ? "📍 Đang dùng vị trí của bạn (chỉ để tính khoảng cách, không lưu)." : "Chọn bán kính rồi bấm Áp dụng: trình duyệt sẽ hỏi quyền vị trí."}</div></div>
+          </div>
+          <div class="row"><button class="btn sm">Áp dụng</button><a class="btn sm ghost" href="#/market">Xóa lọc</a></div>
+        </details>
+      </form>
     </section>
     <div class="chips">
-      <a class="chip ${type ? "" : "active"}" href="#/market">Tất cả</a>
-      ${types.map(([k, t]) => `<a class="chip ${type === k ? "active" : ""}" href="#/market?type=${k}">${t.icon} ${esc(t.label)}</a>`).join("")}
+      <a class="chip ${f.type ? "" : "active"}" href="${withType("")}">Tất cả</a>
+      ${types.map(([k, t]) => `<a class="chip ${f.type === k ? "active" : ""}" href="${withType(k)}">${t.icon} ${esc(t.label)}</a>`).join("")}
     </div>
+    <p class="small muted">${list.length} tài sản${f.lat ? " · sắp xếp theo khoảng cách" : ""}. Vị trí chỉ hiển thị tới xã/phường, khoảng cách tính gần đúng (±1 km).</p>
     <div class="grid three">${list.map(assetCard).join("") || '<div class="card muted">Chưa có tài sản phù hợp.</div>'}</div>`);
+}
+
+function myPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("Trình duyệt không hỗ trợ định vị"));
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude.toFixed(2), lng: p.coords.longitude.toFixed(2) }),
+      () => reject(new Error("Không lấy được vị trí. Hãy cho phép quyền vị trí cho trang này.")),
+      { enableHighAccuracy: false, timeout: 15000, maximumAge: 600000 },
+    );
+  });
 }
 
 // ---------- Chi tiết tài sản ----------
@@ -401,7 +441,7 @@ async function viewAsset(id, tab) {
 
   render(`
     <div class="card asset-card"><div class="cover t-${esc(a.asset_type)}"><span class="emoji">${esc(t.icon)}</span><div class="row"><span class="code">${esc(a.asset_code)}</span>${pill(a.status)}</div></div>
-      <div class="asset-body"><div class="small muted">${esc(t.label)} · ${esc(a.location)} · Chủ tài sản: ${esc(a.owner_name)}</div><h1>${esc(a.title)}</h1>
+      <div class="asset-body"><div class="small muted">${esc(t.label)} · 📍 ${esc(a.geo_label || a.location)} · Chủ tài sản: ${esc(a.owner_name)}</div><h1>${esc(a.title)}</h1>
       <div class="tags">${a.tags.map((x) => `<span class="tag">${esc(x)}</span>`).join("")}${Number(a.is_sale_leaseback) ? '<span class="tag">Bán & Thuê lại</span>' : ""}</div></div></div>
     ${a.status === "HALTED_PLANNING" ? `<div class="notice critical"><b>TẠM NGỪNG GIAO DỊCH:</b> ${esc(t.haltLabel)}. Mọi giao dịch thứ cấp bị khóa. ${a.halt_notice_url ? `<a target="_blank" rel="noopener" href="${esc(a.halt_notice_url)}">Xem văn bản chính thức</a>` : ""}</div>` : ""}
     <div class="tabs">${tabs.map(([k, l]) => `<a class="tab ${tab === k ? "active" : ""}" href="#/asset/${esc(a.id)}/${k}">${l}</a>`).join("")}</div>
@@ -879,7 +919,16 @@ async function viewListAsset() {
       <div class="field"><label>Loại tài sản</label><select name="asset_type" id="asset-type">${types.map(([k, t]) => `<option value="${k}">${t.icon} ${esc(t.label)}</option>`).join("")}</select></div>
       <div class="field"><label>Tên tài sản</label><input name="title" required maxlength="200" /></div>
       <div class="field"><label>Mô tả</label><textarea name="description" maxlength="5000"></textarea></div>
-      <div class="field"><label>Vị trí / nơi lưu giữ</label><input name="location" maxlength="300" /></div>
+      <h3>Địa bàn (chỉ công khai tới xã/phường)</h3>
+      <p class="small muted">Không ghi số nhà, tên đường, thôn/xóm hay tên tòa nhà. Địa chỉ chi tiết chỉ nộp trong hồ sơ pháp lý đã che cho sàn thẩm định.</p>
+      <div class="grid">
+        <div class="field"><label>Tỉnh / thành phố</label><input name="province" list="prov-list" maxlength="100" placeholder="vd: Phú Thọ" /><datalist id="prov-list">${state.meta.provinces.map((p) => `<option value="${esc(p)}"></option>`).join("")}</datalist></div>
+        <div class="field"><label>Quận / huyện (nếu dùng địa chỉ cũ)</label><input name="district" maxlength="100" /></div>
+        <div class="field"><label>Xã / phường / đặc khu</label><input name="ward" maxlength="100" placeholder="vd: Phường Việt Trì" /></div>
+        <div class="field"><label>Nơi lưu giữ (tài sản không phải BĐS)</label><input name="location" maxlength="300" placeholder="vd: Két lưu ký ngân hàng" /></div>
+      </div>
+      <div class="field"><label>Vị trí gần đúng để lọc theo bán kính (làm tròn ~1 km)</label>
+        <div class="row"><input name="lat" type="number" step="0.01" min="7" max="24" placeholder="Vĩ độ" /><input name="lng" type="number" step="0.01" min="102" max="118" placeholder="Kinh độ" /><button type="button" class="btn sm ghost" data-action="fill-pos">📍 Lấy vị trí hiện tại</button></div></div>
       <div class="grid">
         <div class="field"><label>Giá trị định giá đề xuất (VND)</label><input name="valuation_amount" type="number" min="1000000" step="10000" required /></div>
         <div class="field"><label>Giá mỗi token (VND)</label><input name="token_price" type="number" min="1000" step="1000" value="10000" required /></div>
@@ -1021,10 +1070,29 @@ function postCard(p) {
 async function viewCommunity(tab) {
   const tabs = [
     ["feed", "Bài viết"],
+    ["live", "🔴 Live & họp chợ"],
     ["inbox", `Tin nhắn${state.chatUnread ? ` (${state.chatUnread})` : ""}`],
   ];
   let body = "";
-  if (tab === "inbox") {
+  if (tab === "live") {
+    const [sessions, me] = await Promise.all([api("/api/live"), state.me ? api("/api/community/me") : null]);
+    const create = me?.can_post
+      ? `<div class="card"><h3>Bắt đầu phát</h3><form data-form="live-create">
+          <div class="field"><label>Hình thức</label><select name="kind"><option value="LIVE">🔴 Phát live giới thiệu tài sản (mời thêm 1 người để live đôi)</option><option value="MARKET">🏪 Họp chợ: nhiều chủ tài sản cùng lên sóng (tối đa 6)</option></select></div>
+          <div class="field"><label>Tài sản</label><select name="asset_id">${me.listed_assets.map((a) => `<option value="${esc(a.id)}">${esc(a.asset_code)} · ${esc(a.title)}</option>`).join("")}</select></div>
+          <div class="field"><label>Tiêu đề</label><input name="title" maxlength="150" placeholder="vd: Giới thiệu lô đất, hỏi đáp trực tiếp" /></div>
+          <button class="btn danger">Lên sóng</button></form></div>`
+      : '<div class="notice info small">Chủ tài sản đã niêm yết được phát live và mở phiên họp chợ. Mọi người đều có thể xem, bình luận và gọi video nhóm từ mục Tin nhắn.</div>';
+    body = `${RULE_NOTICE}${create}${
+      sessions
+        .map(
+          (x) => `<a class="card conv" href="#/live/${esc(x.id)}"><div class="row"><span class="pill st-HALTED_PLANNING">● ${esc(x.kind_label)}</span><b>${esc(x.title)}</b></div>
+          <div class="small muted">${esc(x.host_name)}${x.asset ? ` · ${esc(x.asset.asset_code)} ${esc(x.asset.title)}` : ""}</div>
+          <div class="small">🎙️ ${esc(x.speakers)} người phát · 👀 ${esc(x.viewers)} người xem · từ ${esc(date(x.created_at))}</div></a>`,
+        )
+        .join("") || '<div class="card muted">Hiện không có phiên live nào.</div>'
+    }`;
+  } else if (tab === "inbox") {
     if (!state.me) return needLogin();
     const list = await api("/api/conversations");
     body =
@@ -1071,7 +1139,8 @@ async function viewChat(id) {
   const notice = c.contact_unlocked
     ? '<div class="notice info small">✅ Một bên đã hoàn tất hợp đồng mua token tài sản của bên kia: hai bạn được phép trao đổi thông tin liên hệ trong cuộc trò chuyện này.</div>'
     : RULE_NOTICE;
-  render(`<div class="row"><a class="btn sm ghost" href="#/community/inbox">← Tin nhắn</a><h2>${esc(c.title)}</h2></div>
+  render(`<div class="row"><a class="btn sm ghost" href="#/community/inbox">← Tin nhắn</a><h2>${esc(c.title)}</h2><button class="btn sm" data-action="start-call" data-id="${esc(c.id)}">📹 Gọi video</button></div>
+    ${r.active_call ? `<div class="notice info"><b>Đang có cuộc gọi video.</b> <a class="btn sm" href="#/live/${esc(r.active_call)}">Tham gia cuộc gọi</a></div>` : ""}
     ${c.asset ? `<div class="small muted">Tài sản: <a href="#/asset/${esc(c.asset.id)}">${esc(c.asset.asset_code)} · ${esc(c.asset.title)}</a></div>` : ""}
     ${notice}
     <div class="card chat-box" id="chat-box">${r.messages.map((m) => msgHtml(m, room)).join("") || '<div class="muted small" id="chat-empty">Chưa có tin nhắn.</div>'}</div>
@@ -1104,8 +1173,219 @@ async function uploadFile(file) {
   return data.id;
 }
 
+
+// ---------- Live / live đôi / họp chợ / gọi video nhóm (WebRTC) ----------
+async function viewLiveRoom(id) {
+  if (!state.me) return needLogin();
+  const j = await api(`/api/live/${encodeURIComponent(id)}/join`, { method: "POST", body: {} });
+  const S = j.session;
+  const me = { id: j.peer_id, token: j.token, role: j.role, name: state.me.full_name };
+  const peers = new Map(j.peers.map((p) => [p.peer_id, p]));
+  const pcs = new Map();
+  let local = null;
+  let closed = false;
+  const isHost = state.me.id === S.host_id;
+  const post = (path, body) => api(`/api/live/${encodeURIComponent(id)}/${path}`, { method: "POST", body: { token: me.token, ...body } });
+
+  render(`<div class="row"><a class="btn sm ghost" href="${S.kind === "CALL" ? `#/chat/${esc(S.conversation_id)}` : "#/live"}">← Rời</a>
+      <span class="pill st-HALTED_PLANNING">● ${esc(S.kind_label)}</span><h2>${esc(S.title)}</h2></div>
+    ${S.asset ? `<div class="small muted">Tài sản: <a href="#/asset/${esc(S.asset.id)}">${esc(S.asset.asset_code)} · ${esc(S.asset.title)}</a> · Chủ phiên: ${esc(S.host_name)}</div>` : ""}
+    <div class="video-grid" id="vgrid"></div>
+    <div class="row live-ctl" id="live-ctl"></div>
+    <div class="grid"><div class="card"><h3>Bình luận</h3><div class="live-chat" id="lchat"></div>
+      <form data-form="live-chat" class="chat-form"><input name="body" maxlength="500" placeholder="Bình luận…" autocomplete="off" required /><button class="btn sm">Gửi</button></form></div>
+      <div class="card"><h3>Người tham gia</h3><div id="lpeers"></div></div></div>
+    <div class="notice small">🔒 Không đọc số điện thoại, địa chỉ cụ thể, Zalo… trên sóng để giao dịch ngoài sàn. Bình luận chứa thông tin liên hệ sẽ bị chặn tự động. Kết nối là ngang hàng: thiết bị của bạn kết nối trực tiếp với người đang phát.</div>`);
+  const grid = document.getElementById("vgrid");
+
+  const tile = (peerId, name, badge) => {
+    let t = grid.querySelector(`[data-peer="${CSS.escape(peerId)}"]`);
+    grid.querySelector(".vempty")?.remove();
+    if (!t) {
+      t = document.createElement("div");
+      t.className = "vtile";
+      t.dataset.peer = peerId;
+      t.innerHTML = `<video autoplay playsinline></video><span class="vname"></span>`;
+      grid.appendChild(t);
+    }
+    t.querySelector(".vname").textContent = `${name}${badge ? ` · ${badge}` : ""}`;
+    return t.querySelector("video");
+  };
+  const dropTile = (peerId) => grid.querySelector(`[data-peer="${CSS.escape(peerId)}"]`)?.remove();
+  const renderPeers = () => {
+    const all = [{ peer_id: me.id, name: `${me.name} (bạn)`, role: me.role }, ...peers.values()];
+    document.getElementById("lpeers").innerHTML = all
+      .map(
+        (p) => `<div class="kv"><span>${p.role === "speaker" ? "🎙️" : "👀"} ${esc(p.name)} ${p.badge ? `<span class="pill st-ACTIVE">${esc(p.badge)}</span>` : ""}</span><b>${
+          isHost && p.peer_id !== me.id
+            ? p.role === "speaker"
+              ? `<button class="btn sm ghost" data-action="live-role" data-peer="${esc(p.peer_id)}" data-role="viewer">Mời xuống</button>`
+              : `<button class="btn sm" data-action="live-role" data-peer="${esc(p.peer_id)}" data-role="speaker">Mời lên sóng</button>`
+            : ""
+        }</b></div>`,
+      )
+      .join("");
+    const speakers = all.filter((p) => p.role === "speaker").length;
+    document.getElementById("live-ctl").innerHTML = `
+      ${me.role === "speaker" ? `<button class="btn sm ghost" data-action="live-mic">🎤 Tắt/bật mic</button><button class="btn sm ghost" data-action="live-cam">📷 Tắt/bật camera</button>` : ""}
+      ${me.role === "viewer" && !isHost ? `<button class="btn sm" data-action="live-raise">✋ Xin lên sóng</button>` : ""}
+      ${isHost || state.me.role === "ADMIN" ? `<button class="btn sm danger" data-action="live-end">Kết thúc phiên</button>` : ""}
+      <span class="small muted">🎙️ ${speakers}/${esc(S.max_speakers)} người phát · 👀 ${all.length - speakers} người xem</span>`;
+    if (!grid.querySelector(".vtile")) grid.innerHTML = '<div class="muted small vempty">Chưa có ai đang phát hình.</div>';
+    else grid.querySelector(".vempty")?.remove();
+  };
+
+  async function startMedia() {
+    if (local) return;
+    try {
+      local = await navigator.mediaDevices.getUserMedia({ audio: true, video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 24, max: 30 } } });
+    } catch {
+      toast("Không mở được camera/micro. Hãy cho phép quyền camera và micro cho trang này.", true);
+      local = new MediaStream();
+    }
+    grid.querySelector(".vempty")?.remove();
+    const v = tile(me.id, `${me.name} (bạn)`, "");
+    v.muted = true;
+    v.srcObject = local;
+  }
+  function stopMedia() {
+    for (const t of local?.getTracks() ?? []) t.stop();
+    local = null;
+    dropTile(me.id);
+  }
+
+  function makePc(peerId) {
+    pcs.get(peerId)?.close();
+    const pc = new RTCPeerConnection({ iceServers: j.ice_servers });
+    pcs.set(peerId, pc);
+    pc.onicecandidate = (e) => e.candidate && post("signal", { to: peerId, data: { candidate: e.candidate } }).catch(() => {});
+    pc.ontrack = (e) => {
+      const p = peers.get(peerId);
+      const v = tile(peerId, p?.name ?? "", p?.badge ?? "");
+      v.srcObject = e.streams[0] ?? new MediaStream([e.track]);
+      v.play().catch(() => {});
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === "failed") toast("Không kết nối được với một người tham gia (mạng chặn). Quản trị cần cấu hình máy chủ TURN.", true);
+    };
+    return pc;
+  }
+  async function call(peerId) {
+    const pc = makePc(peerId);
+    if (me.role === "speaker" && local) for (const t of local.getTracks()) pc.addTrack(t, local);
+    else {
+      pc.addTransceiver("video", { direction: "recvonly" });
+      pc.addTransceiver("audio", { direction: "recvonly" });
+    }
+    await pc.setLocalDescription(await pc.createOffer());
+    await post("signal", { to: peerId, data: { sdp: pc.localDescription } });
+  }
+  const needLink = (p) => me.role === "speaker" || p.role === "speaker";
+  async function connectAll() {
+    for (const p of peers.values()) if (needLink(p)) await call(p.peer_id).catch(() => {});
+  }
+  async function onSignal({ from, data }) {
+    if (data.sdp?.type === "offer") {
+      const pc = makePc(from);
+      await pc.setRemoteDescription(data.sdp);
+      if (me.role === "speaker" && local) for (const t of local.getTracks()) pc.addTrack(t, local);
+      await pc.setLocalDescription(await pc.createAnswer());
+      await post("signal", { to: from, data: { sdp: pc.localDescription } });
+    } else if (data.sdp?.type === "answer") {
+      await pcs.get(from)?.setRemoteDescription(data.sdp);
+    } else if (data.candidate) {
+      await pcs.get(from)?.addIceCandidate(data.candidate).catch(() => {});
+    }
+  }
+
+  const es = new EventSource(`/api/live/${encodeURIComponent(id)}/events?token=${encodeURIComponent(me.token)}`);
+  const on = (ev, fn) => es.addEventListener(ev, (e) => fn(JSON.parse(e.data)));
+  on("signal", (d) => onSignal(d).catch(() => {}));
+  on("peer-joined", (p) => {
+    peers.set(p.peer_id, p);
+    renderPeers();
+  });
+  on("peer-left", ({ peer_id }) => {
+    peers.delete(peer_id);
+    pcs.get(peer_id)?.close();
+    pcs.delete(peer_id);
+    dropTile(peer_id);
+    renderPeers();
+  });
+  on("role", async ({ peer_id, role }) => {
+    if (peer_id === me.id) {
+      me.role = role;
+      for (const pc of pcs.values()) pc.close();
+      pcs.clear();
+      for (const p of peers.values()) if (p.role !== "speaker") dropTile(p.peer_id);
+      if (role === "speaker") {
+        toast("Bạn đã được mời lên sóng");
+        await startMedia();
+      } else stopMedia();
+      renderPeers();
+      await connectAll();
+    } else {
+      const p = peers.get(peer_id);
+      if (p) p.role = role;
+      if (role !== "speaker") {
+        dropTile(peer_id);
+        if (me.role !== "speaker") {
+          pcs.get(peer_id)?.close();
+          pcs.delete(peer_id);
+        }
+      }
+      renderPeers();
+    }
+  });
+  on("chat", (m) => {
+    const box = document.getElementById("lchat");
+    if (!box) return;
+    box.insertAdjacentHTML("beforeend", `<div class="small"><b>${esc(m.name)}</b>${m.badge ? ` <span class="pill st-ACTIVE">${esc(m.badge)}</span>` : ""}: <span class="pre">${esc(m.body)}</span></div>`);
+    box.scrollTop = box.scrollHeight;
+  });
+  on("raise", (p) => isHost && toast(`✋ ${p.name} xin lên sóng. Bấm “Mời lên sóng” trong danh sách người tham gia.`));
+  on("ended", () => {
+    toast("Phiên đã kết thúc");
+    cleanup();
+    if (document.getElementById("vgrid")) location.hash = S.kind === "CALL" ? `#/chat/${S.conversation_id}` : "#/live";
+  });
+  on("kicked", () => {
+    toast("Bạn đã mở phiên này ở thiết bị/tab khác", true);
+    cleanup(false);
+  });
+
+  function cleanup(sendLeave = true) {
+    if (closed) return;
+    closed = true;
+    es.close();
+    for (const pc of pcs.values()) pc.close();
+    pcs.clear();
+    stopMedia();
+    window.removeEventListener("pagehide", onHide);
+    if (sendLeave) navigator.sendBeacon?.(`/api/live/${encodeURIComponent(id)}/leave`, JSON.stringify({ token: me.token }));
+  }
+  const onHide = () => cleanup();
+  window.addEventListener("pagehide", onHide);
+  state.liveCleanup = cleanup;
+  state.live = { id, me, post, get local() { return local; } };
+
+  if (me.role === "speaker") await startMedia();
+  renderPeers();
+  await connectAll();
+}
+
 // ---------- xử lý sự kiện ----------
 const forms = {
+  async "live-create"(f) {
+    const r = await api("/api/live", { method: "POST", body: { kind: f.kind.value, asset_id: f.asset_id.value, title: f.title.value } });
+    location.hash = `#/live/${r.id}`;
+  },
+  async "live-chat"(f) {
+    const text = f.body.value.trim();
+    if (!text || !state.live) return;
+    await state.live.post("chat", { body: text });
+    f.body.value = "";
+  },
   async post(f) {
     const files = [...f.files.files];
     if (files.length > 6) throw new Error("Tối đa 6 ảnh/video mỗi bài");
@@ -1153,10 +1433,20 @@ const forms = {
     toast("Đã gửi yêu cầu rút tiền. Tiền về tài khoản chính chủ sau khi ngân hàng duyệt chi.");
     router();
   },
-  search(f) {
-    const q = f.q.value.trim();
-    const type = new URLSearchParams(location.hash.split("?")[1] || "").get("type");
-    location.hash = `#/market?${new URLSearchParams({ ...(type && { type }), ...(q && { q }) })}`;
+  async search(f) {
+    const cur = new URLSearchParams(location.hash.split("?")[1] || "");
+    const next = new URLSearchParams();
+    if (cur.get("type")) next.set("type", cur.get("type"));
+    for (const k of ["q", "province", "ward", "price_min", "price_max", "valuation_min", "valuation_max", "radius_km"]) {
+      const v = f[k]?.value.trim();
+      if (v) next.set(k, v);
+    }
+    if (next.get("radius_km")) {
+      const pos = f.lat.value ? { lat: f.lat.value, lng: f.lng.value } : await myPosition();
+      next.set("lat", pos.lat);
+      next.set("lng", pos.lng);
+    }
+    location.hash = `#/market?${next}`;
   },
   async login(f) {
     const r = await api("/api/auth/login", { method: "POST", body: { email: f.email.value, password: f.password.value } });
@@ -1225,6 +1515,11 @@ const forms = {
         title: f.title.value,
         description: f.description.value,
         location: f.location.value,
+        province: f.province.value.trim(),
+        district: f.district.value.trim(),
+        ward: f.ward.value.trim(),
+        lat: f.lat.value,
+        lng: f.lng.value,
         valuation_amount: f.valuation_amount.value,
         token_price: f.token_price.value,
         soft_cap_bps: Math.round(Number(f.soft_cap_pct.value) * 100),
@@ -1293,6 +1588,36 @@ const forms = {
 };
 
 const actions = {
+  async "start-call"(el) {
+    const r = await api(`/api/conversations/${encodeURIComponent(el.dataset.id)}/call`, { method: "POST", body: {} });
+    location.hash = `#/live/${r.id}`;
+  },
+  async "live-role"(el) {
+    await state.live.post("role", { peer_id: el.dataset.peer, role: el.dataset.role });
+  },
+  async "live-raise"() {
+    await state.live.post("raise", {});
+    toast("Đã gửi yêu cầu lên sóng tới chủ phiên");
+  },
+  async "live-end"() {
+    if (!confirm("Kết thúc phiên cho tất cả mọi người?")) return;
+    await api(`/api/live/${encodeURIComponent(state.live.id)}/end`, { method: "POST", body: {} });
+  },
+  "live-mic"(el) {
+    for (const t of state.live.local?.getAudioTracks() ?? []) t.enabled = !t.enabled;
+    el.classList.toggle("off");
+  },
+  "live-cam"(el) {
+    for (const t of state.live.local?.getVideoTracks() ?? []) t.enabled = !t.enabled;
+    el.classList.toggle("off");
+  },
+  async "fill-pos"(el) {
+    const p = await myPosition();
+    const f = el.closest("form");
+    f.lat.value = p.lat;
+    f.lng.value = p.lng;
+    toast("Đã điền vị trí gần đúng (làm tròn ~1 km)");
+  },
   async dm(el) {
     if (!state.me) {
       location.hash = "#/account";

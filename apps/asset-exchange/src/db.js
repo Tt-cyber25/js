@@ -269,6 +269,11 @@ export function openDb(path) {
     );
   }
   db.exec(SCHEMA);
+  // Bổ sung cột mới cho cơ sở dữ liệu cũ (không cần xóa dữ liệu)
+  const cols = new Set(db.prepare("PRAGMA table_info(assets)").all().map((c) => c.name));
+  for (const [name, type] of Object.entries({ province: "TEXT", district: "TEXT", ward: "TEXT", lat_e2: "INTEGER", lng_e2: "INTEGER" })) {
+    if (!cols.has(name)) db.exec(`ALTER TABLE assets ADD COLUMN ${name} ${type}`);
+  }
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   return wrap(db);
 }

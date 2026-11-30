@@ -64,6 +64,19 @@ Tài khoản demo (mật khẩu `Demo@12345`): `admin@demo.vn`, `owner@demo.vn`,
 - Mỗi lần bị chặn được ghi vào nhật ký kiểm toán (`CONTACT_INFO_BLOCKED`, không lưu nội dung). Vi phạm 5 lần trong 1 giờ thì bị khóa gửi 1 giờ. Người dùng báo cáo vi phạm được, quản trị xử lý ở tab **Kiểm duyệt**.
 - Giới hạn: bộ lọc không đọc chữ nằm trong ảnh/video và không xóa metadata video. Những trường hợp này dựa vào báo cáo và kiểm duyệt.
 
+**Địa bàn & bộ lọc:**
+- Vị trí tài sản chỉ công khai tới **xã/phường, quận/huyện, tỉnh/thành phố**. Hồ sơ niêm yết, bài viết và tin nhắn chứa số nhà, tên đường/phố/ngõ/hẻm, thôn/xóm/tổ dân phố hay tên tòa nhà/chung cư đều bị từ chối.
+- Tọa độ (không bắt buộc) được làm tròn 0,01° (~1 km), chỉ dùng để lọc theo bán kính.
+- Thị trường lọc được theo tỉnh, xã/phường (không phân biệt dấu), tầm giá token, tầm định giá, loại tài sản và **bán kính quanh vị trí người dùng (km)**. Vị trí người dùng chỉ dùng để tính khoảng cách, không lưu lại.
+
+**Live, live đôi, họp chợ, gọi video nhóm (WebRTC):**
+- **Phát live:** chủ tài sản đã niêm yết phát live giới thiệu tài sản. Người xem "Xin lên sóng", chủ phiên "Mời lên sóng" thì thành **live đôi** (tối đa 2 người phát, 20 người xem).
+- **Họp chợ:** nhiều chủ tài sản cùng lên sóng giới thiệu (tối đa 6 người phát, 20 người xem).
+- **Gọi video nhóm:** bấm "📹 Gọi video" trong tin nhắn riêng hoặc phòng thảo luận. Chỉ người trong cuộc trò chuyện vào được (tối đa 6 người lên hình).
+- Bình luận trong phiên live luôn bị lọc thông tin liên hệ.
+- Máy chủ chỉ làm tổng đài kết nối (SSE). Hình và tiếng đi thẳng giữa các thiết bị (mesh), nên số người bị giới hạn như trên. Muốn hàng trăm người xem cần thêm máy chủ media (SFU, ví dụ LiveKit).
+- Giọng nói và hình ảnh trên sóng **không lọc tự động được**. Chủ phiên hoặc quản trị kết thúc phiên khi có vi phạm.
+
 **Quản trị:** duyệt eKYC, thẩm định và gán SPV, kết thúc gọi vốn (đạt Soft Cap thì mở khóa token và giải ngân cho chủ tài sản; không đạt thì hoàn 100%), chia cổ tức (xem trước, lấy từ quỹ dự phòng), tạm ngừng hoặc mở lại giao dịch, tất toán theo ma trận thoái vốn, thực hiện chuộc lại, bảng kê chi xuất CSV để duyệt thủ công trên app ngân hàng, xem nhật ký kiểm toán và kiểm tra chuỗi băm.
 
 ## Quy tắc nghiệp vụ đã cài đặt
@@ -97,6 +110,8 @@ src/auth.js        scrypt, JWT, HMAC
 src/ledger.js      LÕI SỔ CÁI: gọi vốn, webhook, cổ tức, biểu quyết, thoái vốn, tạm ngừng
 src/exchange.js    SÀN: ví tiền, khớp lệnh, biên độ, lệnh dừng, cảnh báo giá, nến, sổ lệnh
 src/social.js      CỘNG ĐỒNG: bài viết, ảnh/video, phòng thảo luận, tin nhắn, bộ lọc thông tin liên hệ
+src/geo.js        địa bàn hành chính (34 tỉnh/thành), tọa độ làm tròn, khoảng cách
+src/live.js       live, live đôi, họp chợ, gọi video nhóm: tổng đài WebRTC
 src/server.js      HTTP API + phục vụ PWA
 src/seed.js        dữ liệu mẫu
 public/            giao diện (HTML/CSS/JS thuần)

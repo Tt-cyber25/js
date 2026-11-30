@@ -136,14 +136,19 @@ export function detectContactInfo(text) {
   if (SOCIAL_RE.test(s) || COMPACT_WORDS.some((w) => compact.includes(w))) {
     found.add("mạng xã hội, ứng dụng nhắn tin hoặc lời mời liên hệ riêng (Zalo, WeChat, Telegram…)");
   }
-  // 5) Địa chỉ cụ thể: số nhà + đường/phố/ngõ/hẻm…, hoặc "địa chỉ: …"
+  // 5) Địa chỉ cụ thể: chỉ được nêu tới cấp xã/phường, quận/huyện, tỉnh/thành phố.
+  //    Chặn số nhà, tên đường/phố/ngõ/hẻm, thôn/xóm/ấp/tổ dân phố, tên tòa nhà/chung cư/khu đô thị.
+  const orig = String(text ?? "").normalize("NFKC");
   if (
-    /(?:^|[^a-z0-9])(?:so nha|nha so|so)\s*\d+[a-z]?(?:\s*[/-]\s*\d+[a-z]?)*\s*,?\s*(?:duong|pho|ngo|ngach|hem|kiet|thon|xom)(?=$|[^a-z])/.test(s) ||
+    /(?:^|[^a-z0-9])(?:so nha|nha so)\s*\d/.test(s) ||
+    /(?:^|[^a-z0-9])so\s*\d+[a-z]?(?:\s*[/-]\s*\d+[a-z]?)*\s*,?\s*(?:duong|pho|ngo|ngach|hem|kiet|thon|xom)(?=$|[^a-z])/.test(s) ||
     /(?:^|[^a-z0-9])(?:ngo|ngach|hem|kiet)\s*(?:so\s*)?\d+/.test(s) ||
     /(?:^|[^a-z0-9/])\d+[a-z]?(?:\/\d+[a-z]?)*\s*,?\s*(?:duong|pho)\s+[a-z]/.test(s) ||
-    /(?:^|[^a-z0-9])dia chi(?:\s+(?:nha|cua\s+\w+|lien he|o))?\s*[:=]/.test(s)
+    /(?:^|[^a-z0-9])dia chi\s*[:=]?\s*(?:so\s*)?\d/.test(s) ||
+    /(?:^|[^\p{L}\d])(?:[đĐ]ường|[pP]hố|[nN]gõ|[nN]gách|[hH]ẻm|[kK]iệt)\s+(?!(?:[tT]ỉnh|[qQ]uốc|[hH]uyện|[hH]ương|[lL]iên|[cC]ao|[lL]ớn|[cC]hính)(?:\s|$|[^\p{L}]))\p{Lu}/u.test(orig) ||
+    /(?:^|[^\p{L}\d])(?:[tT]hôn|[xX]óm|[ấẤ]p|[bB]ản|[tT]ổ dân phố|[tT]ổ|[cC]hung cư|[tT]òa nhà|[tT]oà nhà|[kK]hu đô thị|KĐT|[cC]ăn hộ số|[pP]hòng số)\s+[\p{Lu}\d]/u.test(orig)
   ) {
-    found.add("địa chỉ cụ thể");
+    found.add("địa chỉ cụ thể (chỉ được ghi tới xã/phường, huyện, tỉnh)");
   }
   return [...found];
 }
@@ -535,6 +540,8 @@ export function createSocial(db, config) {
   }
 
   return {
+    guardText,
+    conversationFor,
     listedAssetsOf,
     canPost,
     requirePoster,

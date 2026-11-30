@@ -11,7 +11,9 @@ import { ASSET_TYPES } from "./assetTypes.js";
 import { HttpError, hmacHex, signJwt, verifyHmac, verifyJwt } from "./auth.js";
 import { ROOT, config as defaultConfig } from "./config.js";
 import { openDb } from "./db.js";
+import { PROVINCES, distanceKm, geoLabel, sameText } from "./geo.js";
 import { createLedger } from "./ledger.js";
+import { createLive } from "./live.js";
 import { createSocial } from "./social.js";
 
 const PUBLIC_DIR = join(ROOT, "public");
@@ -30,7 +32,7 @@ const SECURITY_HEADERS = {
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
-  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Permissions-Policy": "camera=(self), microphone=(self), geolocation=(self)",
 };
 
 const json = (v) => JSON.stringify(v, (_k, x) => (typeof x === "bigint" ? x.toString() : x));
@@ -52,6 +54,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   const ledger = createLedger(db, config);
   const ex = ledger.exchange;
   const social = createSocial(db, { ...config, mediaDir: config.mediaDir ?? mkdtempSync(join(tmpdir(), "tokenvn-media-")) });
+  const live = createLive({ db, social, config });
 
   // Luồng dữ liệu thị trường thời gian thực (Server-Sent Events): báo mã tài sản vừa thay đổi
   const streams = new Set();
@@ -100,6 +103,12 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
     last_price: db.get("SELECT price FROM price_history WHERE asset_id = ? ORDER BY id DESC LIMIT 1", a.id)?.price ?? a.token_price,
     // Tỷ suất thu nhập/năm ước tính (bps) = thu nhập cam kết * 12 / định giá
     expected_yield_bps: a.valuation_amount > 0n ? (a.monthly_rent_commitment * 12n * 10000n) / a.valuation_amount : 0n,
+    // Chỉ công khai địa bàn tới cấp xã và tọa độ gần đúng (~1 km)
+    geo_label: geoLabel(a),
+    lat: a.lat_e2 == null ? null : Number(a.lat_e2) / 100,
+    lng: a.lng_e2 == null ? null : Number(a.lng_e2) / 100,
+    lat_e2: undefined,
+    lng_e2: undefined,
   });
   const canSeeUnlisted = (user, a) => user && (user.role === "ADMIN" || user.id === a.owner_id);
 
@@ -107,6 +116,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route("GET", "/api/meta", {}, () => ({
     asset_types: ASSET_TYPES,
     allow_bank_simulator: config.allowBankSimulator,
+    provinces: PROVINCES,
     max_video_mb: config.maxVideoMb ?? 30,
     fees: {
       platform_fee_bps: config.platformFeeBps,
@@ -141,13 +151,43 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
       where.push("status = ?");
       params.push(query.get("status"));
     }
-    if (query.get("q")) {
-      where.push("(title LIKE ? OR asset_code LIKE ? OR location LIKE ?)");
-      const q = `%${query.get("q").slice(0, 50)}%`;
-      params.push(q, q, q);
+    let list = db.all(`SELECT * FROM assets WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT 2000`, ...params).map(assetView);
+    // Tìm kiếm & lọc địa bàn không phân biệt dấu/hoa thường
+    const q = (query.get("q") || "").slice(0, 50);
+    if (q) list = list.filter((a) => [a.title, a.asset_code, a.location, a.geo_label].some((x) => x && sameText(x, q)));
+    for (const k of ["province", "district", "ward"]) {
+      const v = (query.get(k) || "").slice(0, 100);
+      if (v) list = list.filter((a) => a[k] && sameText(a[k], v));
     }
-    return db.all(`SELECT * FROM assets WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT 200`, ...params).map(assetView);
+    // Lọc tầm giá: giá token hiện tại và tổng định giá (VND)
+    const bound = (k) => (/^\d{1,15}$/.test(query.get(k) || "") ? BigInt(query.get(k)) : null);
+    const [pMin, pMax, vMin, vMax] = ["price_min", "price_max", "valuation_min", "valuation_max"].map(bound);
+    list = list.filter(
+      (a) =>
+        (pMin === null || a.last_price >= pMin) &&
+        (pMax === null || a.last_price <= pMax) &&
+        (vMin === null || a.valuation_amount >= vMin) &&
+        (vMax === null || a.valuation_amount <= vMax),
+    );
+    // Bán kính quanh vị trí người dùng (vị trí chỉ dùng để tính, không lưu)
+    const lat = Number(query.get("lat"));
+    const lng = Number(query.get("lng"));
+    const radius = Number(query.get("radius_km"));
+    if (query.get("lat") && query.get("lng") && Number.isFinite(lat) && Number.isFinite(lng)) {
+      list = list
+        .map((a) => ({ ...a, distance_km: a.lat == null ? null : Math.round(distanceKm(lat, lng, a.lat, a.lng) * 10) / 10 }))
+        .filter((a) => !(radius > 0) || (a.distance_km !== null && a.distance_km <= radius))
+        .sort((x, y) => (x.distance_km ?? 1e9) - (y.distance_km ?? 1e9));
+    }
+    return list.slice(0, 200);
   });
+
+  // Danh sách địa bàn đang có tài sản (gợi ý cho bộ lọc)
+  route("GET", "/api/assets-locations", {}, () =>
+    db.all(
+      "SELECT DISTINCT province, district, ward FROM assets WHERE status IN ('FUNDING','ACTIVE','HALTED_PLANNING') AND province IS NOT NULL ORDER BY province, ward",
+    ),
+  );
 
   route("GET", "/api/assets/:id", { optionalAuth: true }, ({ params, user }) => {
     const a = db.get("SELECT * FROM assets WHERE id = ? OR asset_code = ?", params.id, params.id);
@@ -428,7 +468,29 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route("GET", "/api/conversations", { auth: true }, ({ user }) => social.listConversations(user));
   route("POST", "/api/conversations", { auth: true }, ({ user, body }) => social.openDirect(user, body.user_id, body.asset_id));
   route("POST", "/api/assets/:id/room", { auth: true }, ({ params }) => social.openRoom(params.id));
-  route("GET", "/api/conversations/:id/messages", { auth: true }, ({ user, params, query }) => social.getMessages(user, params.id, query.get("after") || 0));
+  route("GET", "/api/conversations/:id/messages", { auth: true }, ({ user, params, query }) => {
+    const r = social.getMessages(user, params.id, query.get("after") || 0);
+    return { ...r, active_call: live.activeCallFor(r.conversation.id) };
+  });
+  route("POST", "/api/conversations/:id/call", { auth: true }, ({ user, params }) => live.startCall(user, params.id));
+
+  // ---------------- LIVE / HỌP CHỢ / GỌI VIDEO ----------------
+  route("GET", "/api/live", {}, () => live.list());
+  route("POST", "/api/live", { auth: true }, ({ user, body }) => {
+    rateLimit(`live:${user.id}`, 10, 60 * 60 * 1000);
+    return live.create(user, body);
+  });
+  route("POST", "/api/live/:id/join", { auth: true }, ({ user, params, body }) => live.join(user, params.id, body.role));
+  route("GET", "/api/live/:id/events", {}, ({ req, res, params, query }) => live.attachStream(params.id, query.get("token"), req, res));
+  route("POST", "/api/live/:id/signal", {}, ({ params, body }) => live.signal(params.id, body.token, body.to, body.data));
+  route("POST", "/api/live/:id/chat", { auth: true }, ({ user, params, body }) => {
+    rateLimit(`livechat:${user.id}`, 20, 60 * 1000);
+    return live.chat(user, params.id, body.token, body.body);
+  });
+  route("POST", "/api/live/:id/raise", {}, ({ params, body }) => live.raiseHand(params.id, body.token));
+  route("POST", "/api/live/:id/role", { auth: true }, ({ user, params, body }) => live.setRole(user, params.id, body.token, body.peer_id, body.role));
+  route("POST", "/api/live/:id/leave", {}, ({ params, body }) => live.leave(params.id, body.token));
+  route("POST", "/api/live/:id/end", { auth: true }, ({ user, params }) => live.end(user, params.id));
   route("POST", "/api/conversations/:id/messages", { auth: true }, ({ user, params, body }) => {
     rateLimit(`msg:${user.id}`, 30, 60 * 1000);
     return social.sendMessage(user, params.id, body.body);

@@ -5,6 +5,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { ASSET_TYPES, isAssetType } from "./assetTypes.js";
 import { HttpError, hashPassword, verifyPassword } from "./auth.js";
 import { createExchange } from "./exchange.js";
+import { geoLabel, parseGeo } from "./geo.js";
+import { detectContactInfo } from "./social.js";
 
 const BPS = 10000n;
 
@@ -240,6 +242,15 @@ export function createLedger(db, config) {
     const softCapBps = toBig(input.soft_cap_bps ?? 5000, "ngưỡng gọi vốn tối thiểu", { min: 100n, max: 10000n });
     const monthly = toBig(input.monthly_rent_commitment ?? 0, "thu nhập cam kết hàng tháng", { min: 0n });
     const docs = Array.isArray(input.documents) ? input.documents.slice(0, 20) : [];
+    const geo = parseGeo(input);
+    if (type === "REAL_ESTATE" && (!geo.province || !geo.ward)) throw new HttpError(400, "Bất động sản cần ghi Tỉnh/thành phố và Xã/phường");
+    const location = geoLabel(geo) || str(input.location, "vị trí", { max: 300, required: false });
+    // Hồ sơ niêm yết là thông tin công khai: không được chứa thông tin liên hệ hay địa chỉ cụ thể
+    const publicText = [input.title, input.description, location, geo.province, geo.district, geo.ward, ...(Array.isArray(input.tags) ? input.tags : []), ...Object.values(metadata)];
+    const found = [...new Set(publicText.flatMap((t) => detectContactInfo(t)))];
+    if (found.length) {
+      throw new HttpError(422, `Hồ sơ công khai không được chứa ${found.join(", ")}. Thông tin chi tiết nộp kèm hồ sơ pháp lý đã che cho sàn thẩm định.`, "CONTACT_INFO_BLOCKED");
+    }
 
     return db.tx(() => {
       const seq = db.get("SELECT COUNT(*) AS n FROM assets WHERE asset_type = ?", type).n + 1n;
@@ -248,15 +259,15 @@ export function createLedger(db, config) {
       db.run(
         `INSERT INTO assets (id, asset_code, asset_type, owner_id, title, description, location, image_url,
            metadata_json, tags_json, valuation_amount, token_price, total_tokens, min_funding_tokens,
-           is_sale_leaseback, monthly_rent_commitment)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+           is_sale_leaseback, monthly_rent_commitment, province, district, ward, lat_e2, lng_e2)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         id,
         code,
         type,
         ownerId,
         str(input.title, "tên tài sản", { max: 200 }),
         str(input.description, "mô tả", { max: 5000, required: false }),
-        str(input.location, "vị trí", { max: 300, required: false }),
+        location,
         safeUrl(input.image_url, "URL ảnh"),
         JSON.stringify(metadata),
         JSON.stringify((Array.isArray(input.tags) ? input.tags : []).slice(0, 5).map((t) => str(t, "nhãn", { max: 40 }))),
@@ -266,6 +277,11 @@ export function createLedger(db, config) {
         (total * softCapBps + BPS - 1n) / BPS,
         !!input.is_sale_leaseback,
         monthly,
+        geo.province || null,
+        geo.district || null,
+        geo.ward || null,
+        geo.lat_e2,
+        geo.lng_e2,
       );
       for (const d of docs) {
         db.run(

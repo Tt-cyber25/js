@@ -8,7 +8,7 @@ export const ASSET_TYPES = {
     incomeLabel: "Tiền thuê",
     haltLabel: "Quyết định thu hồi đất / quy hoạch",
     fields: [
-      { key: "address", label: "Địa chỉ" },
+      { key: "address", label: "Mô tả vị trí (không ghi số nhà, tên đường)" },
       { key: "area_m2", label: "Diện tích (m²)", type: "number" },
       { key: "land_use_term", label: "Thời hạn sử dụng đất" },
       { key: "encumbrance", label: "Tình trạng nợ/thế chấp" },

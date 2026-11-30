@@ -44,7 +44,11 @@ describe("Bộ lọc thông tin liên hệ", () => {
       "xem www.abc.vn",
       "Số 12 đường Lê Lợi",
       "ngõ 45 Láng Hạ",
-      "địa chỉ: chung cư Sunrise",
+      "địa chỉ: 25 Lê Lợi",
+      "căn góc chung cư Sunrise City",
+      "đất ở thôn 3 xã Tân Lập",
+      "nhà mặt phố Huế, Hà Nội",
+      "tổ dân phố 5",
       "liên hệ trực tiếp cho rẻ",
     ];
     for (const t of bad) assert.ok(detectContactInfo(t).length > 0, `phải chặn: ${t}`);
@@ -59,6 +63,10 @@ describe("Bộ lọc thông tin liên hệ", () => {
       "Hợp đồng của công ty. Có công chứng",
       "Ứng dụng trên điện thoại rất tiện",
       "Vị trí: Việt Trì, Phú Thọ",
+      "Địa chỉ: xã Tân Lập, huyện Đan Phượng, Hà Nội",
+      "Phường 12, Quận 3, TP. Hồ Chí Minh",
+      "Lô đất mặt đường tỉnh lộ, gần Quốc lộ 2",
+      "Đường đi vào rộng, xe tải vào được",
     ];
     for (const t of good) assert.deepEqual(detectContactInfo(t), [], `không được chặn: ${t}`);
   });

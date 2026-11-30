@@ -36,6 +36,10 @@ export const config = {
   // Ảnh/video bài viết: lưu cạnh cơ sở dữ liệu để nằm trên cùng ổ đĩa lưu trữ (Render Disk / Docker volume)
   mediaDir: env.MEDIA_DIR || join(dirname(dbPath), "uploads"),
   maxVideoMb: Number(env.MAX_VIDEO_MB || 30),
+  // Máy chủ TURN (khuyến nghị khi chạy thật, giúp gọi video qua mạng 4G/NAT chặt)
+  turnUrl: env.TURN_URL || "",
+  turnUsername: env.TURN_USERNAME || "",
+  turnCredential: env.TURN_CREDENTIAL || "",
   jwtSecret: secret("JWT_SECRET", "dev-only-jwt-secret-do-not-use-in-production!!"),
   webhookSecret: secret("BANK_WEBHOOK_SECRET", "dev-only-bank-webhook-secret-do-not-use!!"),
   escrow: {
