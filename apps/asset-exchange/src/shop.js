@@ -174,8 +174,11 @@ const money = (v, name) => {
   return BigInt(s);
 };
 
-export function createShop({ db, config, social, ex }) {
+export function createShop({ db, config, social, ex, loyalty }) {
   db.exec(SHOP_SCHEMA);
+  const oc = new Set(db.raw.prepare("PRAGMA table_info(shop_orders)").all().map((c) => c.name));
+  if (!oc.has("points_used")) db.exec("ALTER TABLE shop_orders ADD COLUMN points_used INTEGER NOT NULL DEFAULT 0");
+  if (!oc.has("points_discount")) db.exec("ALTER TABLE shop_orders ADD COLUMN points_discount INTEGER NOT NULL DEFAULT 0");
   const feeBps = BigInt(config.shopFeeBps ?? 300);
 
   // Thông tin công khai không được chứa liên hệ / địa chỉ cụ thể
@@ -545,8 +548,28 @@ export function createShop({ db, config, social, ex }) {
         grand += total;
         orders.push({ id, code, total });
       }
-      ex.debitCash(user.id, grand); // ném lỗi nếu ví không đủ → toàn bộ giao dịch hủy
-      return { orders, total: grand };
+      // Đổi điểm TVP: tối đa 10% tiền hàng, sàn chịu phần giảm giá (người bán vẫn nhận đủ)
+      let discount = 0n;
+      let points = 0n;
+      const want = /^\d{1,12}$/.test(String(input.use_points ?? "")) ? BigInt(input.use_points) : 0n;
+      if (loyalty && want > 0n) {
+        const subs = orders.map((o) => db.get("SELECT subtotal FROM shop_orders WHERE id = ?", o.id).subtotal);
+        const sum = subs.reduce((a, b) => a + b, 0n);
+        const max = loyalty.maxRedeem(user.id, sum);
+        points = want < max ? want : max;
+        let left = points;
+        orders.forEach((o, i) => {
+          const p = i === orders.length - 1 ? left : (points * subs[i]) / (sum || 1n);
+          left -= p;
+          const d = p * loyalty.rules.point_value_vnd;
+          db.run("UPDATE shop_orders SET points_used = ?, points_discount = ? WHERE id = ?", p, d, o.id);
+          o.points_discount = d;
+          discount += d;
+        });
+        if (points > 0n) loyalty.post(user.id, -points, "REDEEM_SHOP", null, orders.map((o) => o.code).join(", "));
+      }
+      ex.debitCash(user.id, grand - discount); // ném lỗi nếu ví không đủ → toàn bộ giao dịch hủy
+      return { orders, total: grand, points_used: points, discount, paid: grand - discount };
     });
   }
 
@@ -591,13 +614,15 @@ export function createShop({ db, config, social, ex }) {
     ex.creditCash(o.seller_id, o.total - o.platform_fee);
     db.audit(actorId, "SHOP_ORDER_RELEASED", "shop_orders", o.id, { to_merchant: o.total - o.platform_fee, fee: o.platform_fee });
     db.notify(o.seller_id, "Tiền hàng đã về ví", `Đơn ${o.code}: +${o.total - o.platform_fee} đ (đã trừ phí sàn ${o.platform_fee} đ).`, "INFO");
+    loyalty?.onShopOrderCompleted(o, o.seller_id);
   }
   function refund(o, actorId, status = "CANCELLED") {
     db.run("UPDATE shop_orders SET status = ?, completed_at = datetime('now') WHERE id = ?", status, o.id);
-    ex.creditCash(o.buyer_id, o.total);
+    ex.creditCash(o.buyer_id, o.total - (o.points_discount ?? 0n));
+    if (o.points_used > 0n) loyalty?.post(o.buyer_id, o.points_used, "REFUND_SHOP", o.id, o.code);
     for (const it of JSON.parse(o.items_json)) if (it.kind === "GOODS") db.run("UPDATE shop_products SET stock = stock + ? WHERE id = ?", BigInt(it.qty), it.product_id);
     db.audit(actorId, status === "REFUNDED" ? "SHOP_ORDER_REFUNDED" : "SHOP_ORDER_CANCELLED", "shop_orders", o.id, { refund: o.total });
-    db.notify(o.buyer_id, "Đã hoàn tiền đơn hàng", `Đơn ${o.code}: hoàn ${o.total} đ về ví.`, "INFO");
+    db.notify(o.buyer_id, "Đã hoàn tiền đơn hàng", `Đơn ${o.code}: hoàn ${o.total - (o.points_discount ?? 0n)} đ về ví${o.points_used > 0n ? ` và ${o.points_used} điểm TVP` : ""}.`, "INFO");
   }
 
   function orderAction(user, id, action, body = {}) {

@@ -14,6 +14,7 @@ import { openDb } from "./db.js";
 import { PROVINCES, distanceKm, geoLabel, sameText } from "./geo.js";
 import { createLedger } from "./ledger.js";
 import { createLive } from "./live.js";
+import { createLoyalty } from "./loyalty.js";
 import { CARRIERS, LICENSE_KINDS, SHOP_CATEGORIES, createShop } from "./shop.js";
 import { createSocial } from "./social.js";
 
@@ -56,7 +57,10 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   const ex = ledger.exchange;
   const social = createSocial(db, { ...config, mediaDir: config.mediaDir ?? mkdtempSync(join(tmpdir(), "tokenvn-media-")) });
   const live = createLive({ db, social, config });
-  const shop = createShop({ db, config, social, ex });
+  const loyalty = createLoyalty(db, config);
+  ledger.hooks.onKycVerified.push((id) => loyalty.onKycVerified(id));
+  ledger.hooks.onPrimaryPurchase.push((t) => loyalty.onPrimaryPurchase(t));
+  const shop = createShop({ db, config, social, ex, loyalty });
   social.hooks.canUpload.push((u) => shop.isVerifiedMerchant(u));
   social.hooks.unlock.push((a, b) => shop.boughtFromMerchant(a, b));
 
@@ -135,6 +139,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route("POST", "/api/auth/register", {}, ({ body, ip }) => {
     rateLimit(`reg:${ip}`, 20);
     const u = ledger.registerUser(body);
+    loyalty.attachReferral(u.id, body.ref_code);
     return { token: signJwt({ sub: u.id }, config.jwtSecret), user: publicUser(u) };
   });
 
@@ -478,6 +483,18 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   });
   route("POST", "/api/conversations/:id/call", { auth: true }, ({ user, params }) => live.startCall(user, params.id));
 
+  // ---------------- ĐIỂM THƯỞNG TVP ----------------
+  route("GET", "/api/loyalty", { auth: true }, ({ user }) => loyalty.summary(user.id));
+  route("GET", "/api/loyalty/quote", { auth: true }, ({ user, query }) => ({
+    max_points: loyalty.maxRedeem(user.id, /^\d{1,15}$/.test(query.get("subtotal") || "") ? BigInt(query.get("subtotal")) : 0n),
+    point_value_vnd: loyalty.rules.point_value_vnd,
+  }));
+  route("GET", "/api/admin/loyalty", { auth: true, roles: ["ADMIN"] }, () => loyalty.stats());
+  route("POST", "/api/admin/loyalty/adjust", { auth: true, roles: ["ADMIN"] }, ({ user, body }) => {
+    loyalty.adminAdjust(user, body.email, body.delta, body.note);
+    return { ok: true };
+  });
+
   // ---------------- CHỢ HÀNG HÓA & DỊCH VỤ ----------------
   route("GET", "/api/shop/meta", {}, () => ({ categories: SHOP_CATEGORIES, carriers: CARRIERS, license_kinds: LICENSE_KINDS, fee_bps: config.shopFeeBps ?? 300 }));
   route("GET", "/api/shop/products", {}, ({ query }) => shop.listProducts(query));
@@ -731,7 +748,7 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
     }
   }
 
-  return { handler, db, ledger, shop };
+  return { handler, db, ledger, shop, loyalty };
 }
 
 // Chạy trực tiếp: node src/server.js

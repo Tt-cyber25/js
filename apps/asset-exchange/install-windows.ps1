@@ -10,11 +10,11 @@ $dest = 'C:\TokenVN'
 $files = @(
   'package.json', '.env.example', 'README.md',
   'src/assetTypes.js', 'src/auth.js', 'src/config.js', 'src/db.js', 'src/exchange.js',
-  'src/ledger.js', 'src/seed.js', 'src/server.js', 'src/social.js', 'src/geo.js', 'src/live.js', 'src/shop.js', 'src/admin-password.js', 'chia-se-link.ps1',
+  'src/ledger.js', 'src/seed.js', 'src/server.js', 'src/social.js', 'src/geo.js', 'src/live.js', 'src/shop.js', 'src/loyalty.js', 'src/admin-password.js', 'chia-se-link.ps1',
   'public/index.html', 'public/app.js', 'public/styles.css', 'public/icon.svg', 'public/manifest.webmanifest',
   'public/sw.js', 'public/icon-192.png', 'public/icon-512.png', 'public/icon-maskable-512.png',
   'public/docs/custody-demo.html', 'public/docs/sample-redacted.html',
-  'docs/NGHIEN_CUU_SAN_GIAO_DICH.md', 'test/ledger.test.js', 'test/social.test.js', 'test/live.test.js', 'test/geo.test.js', 'test/shop.test.js',
+  'docs/NGHIEN_CUU_SAN_GIAO_DICH.md', 'test/ledger.test.js', 'test/social.test.js', 'test/live.test.js', 'test/geo.test.js', 'test/shop.test.js', 'test/loyalty.test.js',
   'DEPLOY.md', 'Dockerfile', '.dockerignore'
 )
 

@@ -38,6 +38,14 @@ export const config = {
   maxVideoMb: Number(env.MAX_VIDEO_MB || 30),
   // Phí sàn trên tiền hàng của Chợ (bps, 300 = 3%)
   shopFeeBps: Number(env.SHOP_FEE_BPS || 300),
+  // Điểm thưởng TVP (không phải tiền, không quy đổi ra tiền mặt)
+  tvpValueVnd: Number(env.TVP_VALUE_VND || 1),
+  tvpShopBuyPer1000: Number(env.TVP_SHOP_BUY_PER_1000 || 10),
+  tvpShopSellPer1000: Number(env.TVP_SHOP_SELL_PER_1000 || 5),
+  tvpAssetBuyPer1000: Number(env.TVP_ASSET_BUY_PER_1000 || 2),
+  tvpReferralBonus: Number(env.TVP_REFERRAL_BONUS || 20000),
+  tvpWelcomeBonus: Number(env.TVP_WELCOME_BONUS || 10000),
+  tvpMaxRedeemBps: Number(env.TVP_MAX_REDEEM_BPS || 1000),
   // Máy chủ TURN (khuyến nghị khi chạy thật, giúp gọi video qua mạng 4G/NAT chặt)
   turnUrl: env.TURN_URL || "",
   turnUsername: env.TURN_USERNAME || "",

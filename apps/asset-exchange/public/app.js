@@ -194,7 +194,7 @@ async function router() {
     else if (path === "pay") await viewPay(arg[0]);
     else if (path === "portfolio") await viewPortfolio();
     else if (path === "notifications") await viewNotifications();
-    else if (path === "account") await viewAccount();
+    else if (path === "account") await viewAccount(new URLSearchParams(qs));
     else if (path === "list-asset") await viewListAsset();
     else if (path === "admin") await viewAdmin(arg[0] || "assets");
     else if (path === "cert") await viewCert(arg[0]);
@@ -860,7 +860,7 @@ async function viewNotifications() {
 }
 
 // ---------- Tài khoản ----------
-async function viewAccount() {
+async function viewAccount(qs = new URLSearchParams()) {
   if (!state.me) {
     render(`
       <div class="grid">
@@ -875,13 +875,23 @@ async function viewAccount() {
           <div class="field"><label>Số điện thoại</label><input name="phone" maxlength="20" /></div>
           <div class="field"><label>Mật khẩu (≥ 8 ký tự)</label><input name="password" type="password" minlength="8" required autocomplete="new-password" /></div>
           <div class="field"><label>Vai trò</label><select name="role"><option value="INVESTOR">Nhà đầu tư</option><option value="OWNER">Chủ tài sản (muốn niêm yết)</option></select></div>
+          <div class="field"><label>Mã giới thiệu (nếu có)</label><input name="ref_code" maxlength="20" value="${esc(qs.get("ref") || localStorage.getItem("tvn_ref") || "")}" /></div>
           <button class="btn block gold">Tạo tài khoản</button></form></div>
       </div>`);
     return;
   }
   const u = state.me;
-  const mine = u.role !== "INVESTOR" ? await api("/api/my-assets") : [];
+  const [mine, tvp] = await Promise.all([u.role !== "INVESTOR" ? api("/api/my-assets") : [], api("/api/loyalty")]);
+  const refLink = `${location.origin}/#/account?ref=${tvp.ref_code}`;
   render(`
+    <div class="card tvp"><div class="row"><h3>⭐ Điểm thưởng TVP</h3><span class="big">${num(tvp.balance)}</span></div>
+      <div class="small muted">Dùng để giảm tới ${pct(tvp.rules.max_redeem_bps)} tiền hàng khi mua trên Chợ (1 điểm = ${num(tvp.rules.point_value_vnd)} đ).
+        Tích ${num(tvp.rules.shop_buy_per_1000)} điểm/1.000 đ khi mua hàng, ${num(tvp.rules.shop_sell_per_1000)} điểm/1.000 đ khi bán hàng, ${num(tvp.rules.asset_buy_per_1000)} điểm/1.000 đ khi mua token sơ cấp.
+        Giới thiệu bạn bè: bạn +${num(tvp.rules.referral_bonus)}, bạn bè +${num(tvp.rules.welcome_bonus)} khi họ hoàn tất eKYC.</div>
+      <div class="kv"><span>Mã giới thiệu của bạn</span><b class="mono">${esc(tvp.ref_code)}</b></div>
+      <div class="row"><button class="btn sm ghost" data-action="copy" data-text="${esc(refLink)}">📋 Sao chép link giới thiệu</button><span class="small muted">Đã giới thiệu ${esc(tvp.referred)} người</span></div>
+      <details><summary class="small">Lịch sử điểm</summary>${tvp.history.map((h) => `<div class="kv"><span>${esc(h.reason_label)}${h.note ? ` · ${esc(h.note)}` : ""} <span class="small muted">${esc(date(h.created_at))}</span></span><b class="${big(h.delta) > 0n ? "up" : "down"}">${big(h.delta) > 0n ? "+" : ""}${num(h.delta)}</b></div>`).join("") || '<p class="small muted">Chưa có.</p>'}</details>
+      <p class="small muted">Điểm TVP là điểm thưởng của sàn: không phải tiền, không mua bán, không chuyển cho người khác, không quy đổi ra tiền mặt.</p></div>
     <div class="card"><h2>${esc(u.full_name)}</h2>
       <div class="kv"><span>Email</span><b>${esc(u.email)}</b></div>
       <div class="kv"><span>Vai trò</span><b>${esc(u.role)}</b></div>
@@ -962,6 +972,7 @@ async function viewAdmin(tab) {
     ["batches", "Bảng kê chi"],
     ["spv", "SPV"],
     ["shop", "Chợ"],
+    ["loyalty", "Điểm TVP"],
     ["reports", "Kiểm duyệt"],
     ["audit", "Nhật ký kiểm toán"],
   ];
@@ -1005,6 +1016,18 @@ async function viewAdmin(tab) {
         <div class="field"><label>Ngân hàng lưu ký</label><input name="bank_custodian_name" required /></div>
         <div class="field"><label>URL chứng thư lưu ký</label><input name="custody_certificate_url" /></div>
         <button class="btn">Tạo SPV</button></form></div>`;
+  } else if (tab === "loyalty") {
+    const st = await api("/api/admin/loyalty");
+    body = `<div class="grid three">
+        <div class="card"><div class="small muted">Điểm đang lưu hành</div><div class="big">${num(st.outstanding)}</div><div class="small muted">≈ ${vnd(big(st.outstanding) * big(st.rules.point_value_vnd))} nghĩa vụ giảm giá tối đa</div></div>
+        <div class="card"><div class="small muted">Đã phát</div><div class="big">${num(st.issued)}</div></div>
+        <div class="card"><div class="small muted">Đã dùng</div><div class="big">${num(st.redeemed)}</div></div></div>
+      <div class="card"><h3>Quy tắc hiện hành</h3>${Object.entries(st.rules).map(([k, v]) => `<div class="kv"><span class="mono">${esc(k)}</span><b>${num(v)}</b></div>`).join("")}<p class="small muted">Đổi bằng biến môi trường TVP_* rồi khởi động lại (xem DEPLOY.md).</p></div>
+      <div class="card"><h3>Điều chỉnh điểm</h3><form data-form="tvp-adjust"><div class="grid">
+        <div class="field"><label>Email người dùng</label><input name="email" type="email" required /></div>
+        <div class="field"><label>Số điểm (+ cộng / − trừ)</label><input name="delta" type="number" required /></div>
+        <div class="field"><label>Lý do (bắt buộc, ghi nhật ký)</label><input name="note" required maxlength="200" /></div></div>
+        <button class="btn">Điều chỉnh</button></form></div>`;
   } else if (tab === "shop") {
     const sh = await api("/api/admin/shop");
     const ab = (act, id, label, extra = "", cls = "") => `<button class="btn sm ${cls}" data-action="${act}" data-id="${esc(id)}" ${extra}>${label}</button>`;
@@ -1522,6 +1545,7 @@ async function viewCart() {
   const intl = groups.every((g) => g[0].p.merchant.ships_international || !g.some((l) => l.p.kind === "GOODS"));
   const wallet = await api("/api/wallet");
   const sub = lines.reduce((s, l) => s + big(l.p.price) * BigInt(l.qty), 0n);
+  const quote = await api(`/api/loyalty/quote?subtotal=${sub}`);
   const ship = groups.reduce((s, g) => s + (g.some((l) => l.p.kind === "GOODS") ? big(g[0].p.merchant.ship_fee_domestic) : 0n), 0n);
   render(`<h2>Giỏ hàng</h2>
     ${groups
@@ -1550,6 +1574,7 @@ async function viewCart() {
       <div class="kv"><span>Tiền hàng</span><b>${vnd(sub)}</b></div>
       <div class="kv"><span>Phí giao hàng (trong nước)</span><b>${vnd(ship)}</b></div>
       <div class="kv"><span>Tổng thanh toán</span><b class="big">${vnd(sub + ship)}</b></div>
+      ${big(quote.max_points) > 0n ? `<label class="checkbox"><input type="checkbox" name="use_points" value="${esc(quote.max_points)}" checked /> Dùng ${num(quote.max_points)} điểm TVP, giảm ${vnd(big(quote.max_points) * big(quote.point_value_vnd))}</label>` : ""}
       <div class="kv"><span>Số dư ví</span><b>${vnd(wallet.available)}</b></div>
       ${big(wallet.available) < sub + ship ? '<div class="notice">Số dư ví chưa đủ. <a href="#/portfolio">Nạp tiền vào ví</a> (chuyển khoản VietQR) rồi quay lại.</div>' : ""}
       <button class="btn gold block">Thanh toán từ ví (sàn tạm giữ tiền)</button></form></div>`);
@@ -1568,6 +1593,7 @@ async function viewOrders(as) {
           <div class="small">${as === "buyer" ? `🏪 ${esc(o.merchant_name)}` : `Khách: ${esc(o.buyer_name)}`}</div>
           ${o.items.map((i) => `<div class="kv"><span>${esc(i.title)} × ${esc(i.qty)}</span><b>${vnd(big(i.price) * big(i.qty))}</b></div>`).join("")}
           <div class="kv"><span>Phí giao hàng</span><b>${vnd(o.shipping_fee)}</b></div><div class="kv"><span>Tổng</span><b>${vnd(o.total)}</b></div>
+          ${big(o.points_discount) > 0n ? `<div class="kv"><span>${as === "buyer" ? "Giảm bằng điểm TVP" : "Khách dùng điểm TVP (sàn chịu)"}</span><b>−${vnd(o.points_discount)}</b></div>` : ""}
           ${as === "merchant" ? `<div class="kv"><span>Phí sàn</span><b>${vnd(o.platform_fee)}</b></div>` : ""}
           ${o.appointment_at ? `<div class="kv"><span>Lịch hẹn</span><b>${esc(new Date(o.appointment_at).toLocaleString("vi-VN"))}</b></div>` : ""}
           ${o.recipient?.address ? `<div class="kv"><span>Giao tới</span><b>${esc(o.recipient.name)} · ${esc(o.recipient.phone)} · ${esc(o.recipient.address)}${o.ship_method === "INTERNATIONAL" ? ` · ${esc(o.recipient.country)}` : ""}</b></div>` : ""}
@@ -1661,6 +1687,11 @@ async function viewMerchant() {
 
 // ---------- xử lý sự kiện ----------
 const forms = {
+  async "tvp-adjust"(f) {
+    await api("/api/admin/loyalty/adjust", { method: "POST", body: { email: f.email.value.trim(), delta: f.delta.value.trim(), note: f.note.value.trim() } });
+    toast("Đã điều chỉnh điểm");
+    router();
+  },
   async "shop-search"(f) {
     const cur = new URLSearchParams(location.hash.split("?")[1] || "");
     const next = new URLSearchParams();
@@ -1686,10 +1717,11 @@ const forms = {
       appointment_at: v("appointment_at") ? new Date(v("appointment_at")).toISOString() : undefined,
       vat_request: v("vat_tax_code") ? { company: v("vat_company"), tax_code: v("vat_tax_code"), address: v("vat_address"), email: v("vat_email") } : undefined,
       note: v("note"),
+      use_points: f.use_points?.checked ? f.use_points.value : undefined,
     };
     const r = await api("/api/shop/checkout", { method: "POST", body });
     saveCart([]);
-    toast(`Đã thanh toán ${r.orders.length} đơn hàng. Sàn đang tạm giữ tiền.`);
+    toast(`Đã thanh toán ${r.orders.length} đơn hàng (${num(r.paid)} đ${big(r.points_used) > 0n ? `, dùng ${num(r.points_used)} điểm TVP` : ""}). Sàn đang tạm giữ tiền.`);
     location.hash = "#/orders/buyer";
   },
   async "order-ship"(f) {
@@ -1820,7 +1852,7 @@ const forms = {
   async register(f) {
     const r = await api("/api/auth/register", {
       method: "POST",
-      body: { full_name: f.full_name.value, email: f.email.value, phone: f.phone.value, password: f.password.value, role: f.role.value },
+      body: { full_name: f.full_name.value, email: f.email.value, phone: f.phone.value, password: f.password.value, role: f.role.value, ref_code: f.ref_code.value.trim() },
     });
     setToken(r.token);
     await refreshMe();
@@ -1950,6 +1982,10 @@ const forms = {
 };
 
 const actions = {
+  async copy(el) {
+    await navigator.clipboard?.writeText(el.dataset.text).catch(() => {});
+    toast("Đã sao chép");
+  },
   "add-cart"(el) {
     if (!state.me) {
       location.hash = "#/account";
@@ -2314,6 +2350,8 @@ document.addEventListener("submit", async (e) => {
 window.addEventListener("hashchange", router);
 
 (async () => {
+  const ref = new URLSearchParams(location.hash.split("?")[1] || "").get("ref");
+  if (ref) localStorage.setItem("tvn_ref", ref);
   state.meta = await api("/api/meta");
   await refreshMe();
   startStream();

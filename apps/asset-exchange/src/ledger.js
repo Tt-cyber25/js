@@ -47,6 +47,8 @@ const refCode = (prefix) => `${prefix}${randomBytes(5).toString("hex").toUpperCa
 const minBig = (a, b) => (a < b ? a : b);
 
 export function createLedger(db, config) {
+  // Module khác (điểm thưởng…) đăng ký nhận sự kiện nghiệp vụ
+  const hooks = { onKycVerified: [], onPrimaryPurchase: [] };
   // ---------- tiện ích nội bộ ----------
   const getAsset = (id) => {
     const a = db.get("SELECT * FROM assets WHERE id = ?", id);
@@ -205,6 +207,7 @@ export function createLedger(db, config) {
       db.run("UPDATE users SET kyc_status = ? WHERE id = ?", status, userId);
       db.audit(adminId, "KYC_REVIEWED", "users", userId, { status });
       db.notify(userId, "Kết quả eKYC", approve ? "Tài khoản đã được xác thực." : "Hồ sơ eKYC bị từ chối.");
+      if (approve) for (const f of hooks.onKycVerified) f(userId);
     });
   }
 
@@ -473,6 +476,7 @@ export function createLedger(db, config) {
 
       if (t.type === "BUY_PRIMARY") {
         completePrimary(t);
+        for (const f of hooks.onPrimaryPurchase) f(t);
       }
       db.run(
         "UPDATE transactions SET status = 'COMPLETED', bank_txn_id = ?, completed_at = datetime('now') WHERE id = ?",
@@ -897,6 +901,7 @@ export function createLedger(db, config) {
   }
 
   return {
+    hooks,
     registerUser,
     login,
     submitKyc,

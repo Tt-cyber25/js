@@ -90,6 +90,12 @@ Tài khoản demo (mật khẩu `Demo@12345`): `admin@demo.vn`, `owner@demo.vn`,
 - **Vận chuyển:** trong nước (GHN, GHTK, Viettel Post, VNPost/EMS, J&T, Ninja Van, Ahamove, tự giao) và quốc tế (DHL, FedEx, UPS, EMS quốc tế). Người bán chọn đơn vị và nhập mã vận đơn. **Chưa kết nối API** của các hãng (tính phí, tạo vận đơn, tra hành trình tự động); cần hợp đồng và khóa API với từng hãng.
 - Địa chỉ và điện thoại nhận hàng chỉ người bán của đơn đó và sàn được xem. Người mua đã thanh toán đơn được trao đổi liên hệ với người bán trong tin nhắn riêng.
 
+**Điểm thưởng TVP:**
+- Tích điểm khi mua hàng (10 điểm/1.000 đ), bán hàng (5 điểm/1.000 đ) trên Chợ, mua token sơ cấp (2 điểm/1.000 đ). Giới thiệu bạn bè bằng mã/link: người giới thiệu +20.000, người mới +10.000 khi người mới hoàn tất eKYC.
+- Dùng điểm giảm tối đa 10% tiền hàng khi thanh toán trên Chợ (1 điểm = 1 đ). Sàn chịu phần giảm, người bán vẫn nhận đủ tiền. Hủy đơn thì hoàn lại điểm.
+- **Không phải tiền:** không mua bằng tiền, không chuyển cho người khác, không đổi ra tiền mặt. Quản trị điều chỉnh điểm phải ghi lý do, có nhật ký. Các mức điểm cấu hình bằng biến `TVP_*`.
+- Đồng coin TVN trên blockchain (bản chuẩn bị, chỉ testnet) nằm ở `apps/tvn-token`.
+
 **Quản trị:** duyệt eKYC, thẩm định và gán SPV, kết thúc gọi vốn (đạt Soft Cap thì mở khóa token và giải ngân cho chủ tài sản; không đạt thì hoàn 100%), chia cổ tức (xem trước, lấy từ quỹ dự phòng), tạm ngừng hoặc mở lại giao dịch, tất toán theo ma trận thoái vốn, thực hiện chuộc lại, bảng kê chi xuất CSV để duyệt thủ công trên app ngân hàng, xem nhật ký kiểm toán và kiểm tra chuỗi băm.
 
 ## Quy tắc nghiệp vụ đã cài đặt
@@ -126,6 +132,7 @@ src/social.js      CỘNG ĐỒNG: bài viết, ảnh/video, phòng thảo luậ
 src/geo.js        địa bàn hành chính (34 tỉnh/thành), tọa độ làm tròn, khoảng cách
 src/live.js       live, live đôi, họp chợ, gọi video nhóm: tổng đài WebRTC
 src/shop.js       CHỢ: người bán, ngành hàng có điều kiện, giỏ hàng, tạm giữ tiền, vận chuyển, hóa đơn
+src/loyalty.js    ĐIỂM THƯỞNG TVP: tích điểm, giới thiệu, đổi điểm giảm giá
 src/server.js      HTTP API + phục vụ PWA
 src/seed.js        dữ liệu mẫu
 public/            giao diện (HTML/CSS/JS thuần)

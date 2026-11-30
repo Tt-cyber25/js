@@ -1,0 +1,14 @@
+{
+  "_ghi_chu": "Phân bổ MẪU để thảo luận, chưa phải quyết định. Tổng phải bằng 100. Thời gian tính bằng tháng.",
+  "name": "TokenVN Coin (TESTNET)",
+  "symbol": "TVN",
+  "total_supply": "1000000000",
+  "allocations": [
+    { "key": "community", "label": "Cộng đồng & thưởng người dùng (đổi từ điểm TVP nếu luật cho phép)", "percent": 30, "address_env": "COMMUNITY_ADDRESS" },
+    { "key": "ecosystem", "label": "Phát triển hệ sinh thái & đối tác", "percent": 20, "address_env": "ECOSYSTEM_ADDRESS" },
+    { "key": "liquidity", "label": "Thanh khoản sàn (market making)", "percent": 10, "address_env": "LIQUIDITY_ADDRESS" },
+    { "key": "reserve", "label": "Quỹ dự trữ công ty", "percent": 15, "address_env": "TREASURY_ADDRESS" },
+    { "key": "team", "label": "Đội ngũ sáng lập & nhân sự", "percent": 15, "address_env": "TEAM_ADDRESS", "vesting": { "cliff_months": 12, "duration_months": 36 } },
+    { "key": "investors", "label": "Nhà đầu tư chiến lược", "percent": 10, "address_env": "INVESTORS_ADDRESS", "vesting": { "cliff_months": 6, "duration_months": 24 } }
+  ]
+}

@@ -21,6 +21,7 @@ Biến môi trường bắt buộc:
 | `BANK_WEBHOOK_SECRET` | khóa bí mật chung với ngân hàng, ≥ 32 ký tự |
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | tài khoản quản trị đầu tiên (mật khẩu ≥ 12 ký tự) |
 | `ESCROW_BANK_ID`, `ESCROW_ACCOUNT_NO`, `ESCROW_ACCOUNT_NAME` | tài khoản phong tỏa thật |
+| `TVP_VALUE_VND`, `TVP_SHOP_BUY_PER_1000`, `TVP_SHOP_SELL_PER_1000`, `TVP_ASSET_BUY_PER_1000`, `TVP_REFERRAL_BONUS`, `TVP_WELCOME_BONUS`, `TVP_MAX_REDEEM_BPS` (tùy chọn) | quy tắc điểm thưởng TVP. Mặc định: 1 điểm = 1 đ; 10/5/2 điểm mỗi 1.000 đ; thưởng giới thiệu 20.000/10.000; tối đa 10% tiền hàng |
 | `SHOP_FEE_BPS` (tùy chọn) | phí sàn trên tiền hàng của Chợ, đơn vị 1/10.000 (300 = 3%) |
 | `MAX_VIDEO_MB` (tùy chọn) | dung lượng video tối đa mỗi tệp, mặc định 30 |
 | `TURN_URL`, `TURN_USERNAME`, `TURN_CREDENTIAL` (khuyến nghị) | máy chủ TURN cho live/gọi video. Thiếu TURN thì người dùng 4G/mạng công ty có thể không kết nối được. Có thể dùng dịch vụ TURN của Cloudflare, Twilio hoặc metered.ca; `TURN_URL` nhận nhiều địa chỉ cách nhau bằng dấu phẩy |
