@@ -25,7 +25,7 @@ Write-Host ''
 $running = $false
 try { $running = (Invoke-WebRequest -UseBasicParsing -Uri 'http://localhost:3000/api/meta' -TimeoutSec 2).StatusCode -eq 200 } catch {}
 if (-not $running) {
-  Start-Process cmd -ArgumentList '/k', "cd /d `"$PSScriptRoot`" && set `"TRUST_PROXY=1`" && npm start"
+  Start-Process cmd -ArgumentList '/k', "cd /d `"$PSScriptRoot`" && set `"TRUST_PROXY=1`" && set `"ADMIN_REQUIRE_2FA=1`" && npm start"
   Start-Sleep -Seconds 4
 }
 

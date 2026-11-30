@@ -96,6 +96,10 @@ Tài khoản demo (mật khẩu `Demo@12345`): `admin@demo.vn`, `owner@demo.vn`,
 - **Không phải tiền:** không mua bằng tiền, không chuyển cho người khác, không đổi ra tiền mặt. Quản trị điều chỉnh điểm phải ghi lý do, có nhật ký. Các mức điểm cấu hình bằng biến `TVP_*`.
 - Đồng coin TVN trên blockchain (bản chuẩn bị, chỉ testnet) nằm ở `apps/tvn-token`.
 
+**Một app, hai chế độ:** người có gian hàng hoặc tài sản niêm yết bấm nút **🛒 Đang mua ⇄ 🏪 Đang bán** trên thanh trên cùng. Chế độ Bán có bảng điều khiển (đơn chờ giao, khiếu nại, doanh thu tháng, tiền sàn đang tạm giữ, tin nhắn chưa đọc, sắp hết hàng, sản phẩm bị từ chối, tài sản niêm yết) và thanh điều hướng riêng: Đơn bán, Sản phẩm, Niêm yết, Live, Tin nhắn.
+
+**Trang quản trị tách riêng** tại `/admin` (hoặc tên miền riêng `ADMIN_HOST`), phiên đăng nhập riêng (hết khi đóng tab, tối đa 2 giờ), **bắt buộc xác thực 2 lớp TOTP** (Google/Microsoft Authenticator) ở production, có thể giới hạn IP (`ADMIN_IP_ALLOWLIST`). Tài khoản quản trị chưa qua đủ điều kiện chỉ được dùng như người dùng thường, mọi quyền quản trị đều bị khóa ở máy chủ. Đăng nhập sai mã, bật 2FA đều ghi nhật ký kiểm toán.
+
 **Quản trị:** duyệt eKYC, thẩm định và gán SPV, kết thúc gọi vốn (đạt Soft Cap thì mở khóa token và giải ngân cho chủ tài sản; không đạt thì hoàn 100%), chia cổ tức (xem trước, lấy từ quỹ dự phòng), tạm ngừng hoặc mở lại giao dịch, tất toán theo ma trận thoái vốn, thực hiện chuộc lại, bảng kê chi xuất CSV để duyệt thủ công trên app ngân hàng, xem nhật ký kiểm toán và kiểm tra chuỗi băm.
 
 ## Quy tắc nghiệp vụ đã cài đặt

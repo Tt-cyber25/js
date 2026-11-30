@@ -297,3 +297,9 @@ form[data-form="search"] .row input, form[data-form="shop-search"] .row input { 
 .bottomnav a { font-size: 10px; }
 .bottomnav a .ic { font-size: 18px; }
 label.checkbox { display: inline-flex; gap: 6px; align-items: center; margin-right: 12px; font-size: 13px; }
+a.card.stat { display: block; text-decoration: none; color: inherit; }
+a.card.stat.hot { border-color: var(--gold); background: #fff9e8; }
+.admin-login { max-width: 420px; margin: 30px auto; }
+body[data-portal="admin"] .topbar { background: #3a0b0b; }
+.grid.stats { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.grid.stats .card { margin-bottom: 0; }

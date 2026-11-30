@@ -8,7 +8,7 @@ import { createServer } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { ASSET_TYPES } from "./assetTypes.js";
-import { HttpError, hmacHex, signJwt, verifyHmac, verifyJwt } from "./auth.js";
+import { HttpError, hmacHex, newTotpSecret, signJwt, verifyHmac, verifyJwt, verifyTotp } from "./auth.js";
 import { ROOT, config as defaultConfig } from "./config.js";
 import { openDb } from "./db.js";
 import { PROVINCES, distanceKm, geoLabel, sameText } from "./geo.js";
@@ -146,7 +146,41 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   route("POST", "/api/auth/login", {}, ({ body, ip }) => {
     rateLimit(`login:${ip}`);
     const u = ledger.login(body.email, body.password);
+    // Quản trị viên đã bật 2FA: nhập đúng mã → phiên quản trị (mfa) ngắn hạn 2 giờ
+    if (u.role === "ADMIN" && Number(u.totp_enabled) && body.otp !== undefined && body.otp !== "") {
+      rateLimit(`otp:${u.id}`, 5);
+      if (!verifyTotp(u.totp_secret, body.otp)) {
+        db.audit(u.id, "ADMIN_OTP_FAILED", "users", u.id, { ip });
+        throw new HttpError(401, "Mã xác thực 2 lớp không đúng", "OTP_INVALID");
+      }
+      db.audit(u.id, "ADMIN_LOGIN_MFA", "users", u.id, { ip });
+      return { token: signJwt({ sub: u.id, mfa: true }, config.jwtSecret, 2 * 60 * 60), user: publicUser(u), mfa: true };
+    }
     return { token: signJwt({ sub: u.id }, config.jwtSecret), user: publicUser(u) };
+  });
+
+  // ---- Bật xác thực 2 lớp cho tài khoản quản trị ----
+  const realAdmin = (user) => {
+    if (user.account_role !== "ADMIN") throw new HttpError(403, "Chỉ tài khoản quản trị");
+  };
+  route("POST", "/api/admin-auth/2fa/setup", { auth: true }, ({ user }) => {
+    realAdmin(user);
+    // Đã bật 2FA thì chỉ phiên đã xác thực 2 lớp mới được tạo khóa mới
+    if (Number(user.totp_enabled) && !user.mfa) throw new HttpError(403, "2FA đã bật. Đăng nhập bằng mã xác thực trước khi đổi khóa.");
+    const secret = newTotpSecret();
+    db.run("UPDATE users SET totp_secret = ?, totp_enabled = 0 WHERE id = ?", secret, user.id);
+    const label = encodeURIComponent(`TokenVN Admin:${user.email}`);
+    return { secret, otpauth_url: `otpauth://totp/${label}?secret=${secret}&issuer=TokenVN&algorithm=SHA1&digits=6&period=30` };
+  });
+  route("POST", "/api/admin-auth/2fa/enable", { auth: true }, ({ user, body, ip }) => {
+    realAdmin(user);
+    rateLimit(`otp:${user.id}`, 5);
+    const u = db.get("SELECT * FROM users WHERE id = ?", user.id);
+    if (!u.totp_secret || Number(u.totp_enabled)) throw new HttpError(409, "Hãy tạo khóa 2FA trước");
+    if (!verifyTotp(u.totp_secret, body.code)) throw new HttpError(401, "Mã xác thực không đúng. Kiểm tra giờ trên điện thoại.", "OTP_INVALID");
+    db.run("UPDATE users SET totp_enabled = 1 WHERE id = ?", u.id);
+    db.audit(u.id, "ADMIN_2FA_ENABLED", "users", u.id, { ip });
+    return { token: signJwt({ sub: u.id, mfa: true }, config.jwtSecret, 2 * 60 * 60) };
   });
 
   route("GET", "/api/assets", { optionalAuth: true }, ({ query }) => {
@@ -241,6 +275,11 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   // ---------------- AUTH ----------------
   route("GET", "/api/me", { auth: true }, ({ user }) => ({
     user: publicUser(user),
+    is_merchant: !!db.get("SELECT 1 FROM merchants WHERE user_id = ?", user.id),
+    admin:
+      user.account_role === "ADMIN"
+        ? { active: user.role === "ADMIN", reason: user.admin_block ?? null, totp_enabled: !!Number(user.totp_enabled), mfa: !!user.mfa }
+        : null,
     unread: db.get("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND is_read = 0", user.id).n,
     chat_unread: social.unreadTotal(user),
   }));
@@ -510,6 +549,15 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
   });
   route("POST", "/api/shop/products/:id/consult", { auth: true }, ({ user, params }) => shop.requestConsult(user, params.id));
   route("GET", "/api/shop/merchant/me", { auth: true }, ({ user }) => shop.myMerchant(user));
+  // Bảng điều khiển chế độ Bán: gian hàng + tài sản niêm yết + tin nhắn chưa đọc
+  route("GET", "/api/seller/dashboard", { auth: true }, ({ user }) => ({
+    ...shop.sellerDashboard(user),
+    chat_unread: social.unreadTotal(user),
+    assets: db
+      .all("SELECT id, asset_code, title, status, sold_tokens, total_tokens, min_funding_tokens FROM assets WHERE owner_id = ? ORDER BY created_at DESC", user.id)
+      .map((a) => ({ ...a, holders: db.get("SELECT COUNT(*) AS n FROM user_holdings WHERE asset_id = ? AND available_tokens + locked_tokens > 0", a.id).n })),
+    live_now: live.list().filter((s) => s.host_id === user.id),
+  }));
   route("POST", "/api/shop/merchant", { auth: true }, ({ user, body }) => shop.registerMerchant(user, body));
   route("POST", "/api/shop/hkd-requests", { auth: true }, ({ user, body }) => {
     rateLimit(`hkd:${user.id}`, 5, 24 * 60 * 60 * 1000);
@@ -661,13 +709,32 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
     return Buffer.concat(chunks);
   }
 
-  function authUser(req) {
+  const hostOf = (req) => String(req.headers.host || "").toLowerCase().replace(/:\d+$/, "");
+  // Quyền quản trị chỉ có hiệu lực khi: đúng tên miền quản trị (nếu cấu hình), IP được phép (nếu cấu hình),
+  // và phiên đã xác thực 2 lớp (nếu bắt buộc). Thiếu điều kiện nào thì tài khoản chỉ dùng như người dùng thường.
+  function adminBlock(req, ip, payload, u) {
+    if (config.adminHost && hostOf(req) !== config.adminHost) return "HOST";
+    if (config.adminIpAllowlist?.length && !config.adminIpAllowlist.includes(ip)) return "IP";
+    if (config.adminRequire2fa && !(payload.mfa === true && Number(u.totp_enabled))) return "MFA";
+    return null;
+  }
+  function authUser(req, ip) {
     const m = /^Bearer (.+)$/.exec(req.headers.authorization || "");
     if (!m) return null;
     const payload = verifyJwt(m[1], config.jwtSecret);
     if (!payload) return null;
     // Luôn lấy định danh & vai trò từ token đã ký + DB, KHÔNG BAO GIỜ tin user_id từ client
-    return db.get("SELECT * FROM users WHERE id = ?", payload.sub) ?? null;
+    const u = db.get("SELECT * FROM users WHERE id = ?", payload.sub);
+    if (!u) return null;
+    const user = { ...u, account_role: u.role, mfa: payload.mfa === true };
+    if (u.role === "ADMIN") {
+      const block = adminBlock(req, ip, payload, u);
+      if (block) {
+        user.role = "INVESTOR";
+        user.admin_block = block;
+      }
+    }
+    return user;
   }
 
   async function serveStatic(req, res, pathname) {
@@ -677,7 +744,15 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
       res.writeHead(403).end();
       return;
     }
-    if (file === PUBLIC_DIR || rel === "/" || !extname(file)) file = join(PUBLIC_DIR, "index.html");
+    // Cổng quản trị: /admin (hoặc toàn bộ tên miền quản trị nếu cấu hình ADMIN_HOST)
+    const onAdminHost = config.adminHost && hostOf(req) === config.adminHost;
+    const adminPath = rel === "/admin" || rel.startsWith("/admin/");
+    if (adminPath && config.adminHost && !onAdminHost) {
+      res.writeHead(404, { "Content-Type": "text/plain" }).end("Not found");
+      return;
+    }
+    if (adminPath || (onAdminHost && (file === PUBLIC_DIR || rel === "/" || !extname(file)))) file = join(PUBLIC_DIR, "admin.html");
+    else if (file === PUBLIC_DIR || rel === "/" || !extname(file)) file = join(PUBLIC_DIR, "index.html");
     try {
       const data = await readFile(file);
       const headers = { "Content-Type": MIME[extname(file)] || "application/octet-stream", "Cache-Control": "no-cache" };
@@ -713,10 +788,19 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
       if (!r) throw new HttpError(404, "Không tìm thấy API");
       const match = r.re.exec(url.pathname);
       const params = Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(match[i + 1])]));
+      // Sau reverse proxy / tunnel (TRUST_PROXY=1) lấy IP thật từ X-Forwarded-For để giới hạn đăng nhập đúng người
+      const fwd = config.trustProxy ? String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() : "";
+      const ip = fwd || req.socket.remoteAddress || "unknown";
       let user = null;
-      if (r.opts.auth || r.opts.optionalAuth) user = authUser(req);
+      if (r.opts.auth || r.opts.optionalAuth) user = authUser(req, ip);
       if (r.opts.auth && !user) throw new HttpError(401, "Vui lòng đăng nhập");
-      if (r.opts.roles && !r.opts.roles.includes(user.role)) throw new HttpError(403, "Không có quyền truy cập");
+      if (r.opts.roles && !r.opts.roles.includes(user.role)) {
+        if (r.opts.roles.includes("ADMIN") && user.admin_block) {
+          const why = { MFA: "Cần đăng nhập trang quản trị bằng mã xác thực 2 lớp", HOST: "Chỉ truy cập quản trị qua tên miền quản trị", IP: "IP này không được phép truy cập quản trị" }[user.admin_block];
+          throw new HttpError(403, why, `ADMIN_${user.admin_block}`);
+        }
+        throw new HttpError(403, "Không có quyền truy cập");
+      }
       // Kiểm tra quyền TRƯỚC khi nhận dữ liệu lớn (vd: tải video)
       if (r.opts.before) r.opts.before(user);
       let body = {};
@@ -733,9 +817,6 @@ export function createApp({ config = defaultConfig, db = openDb(config.dbPath) }
           if (typeof body !== "object" || body === null || Array.isArray(body)) throw new HttpError(400, "Body phải là object");
         }
       }
-      // Sau reverse proxy / tunnel (TRUST_PROXY=1) lấy IP thật từ X-Forwarded-For để giới hạn đăng nhập đúng người
-      const fwd = config.trustProxy ? String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() : "";
-      const ip = fwd || req.socket.remoteAddress || "unknown";
       const out = await r.handler({ req, res, params, query: url.searchParams, body, raw, user, ip });
       if (res.writableEnded) return;
       if (!res.headersSent) res.setHeader("Content-Type", "application/json; charset=utf-8");

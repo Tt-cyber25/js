@@ -2,7 +2,10 @@
 // An toàn: mọi dữ liệu động đều đi qua esc() trước khi chèn HTML; không dùng inline script/handler (CSP).
 
 const $app = document.getElementById("app");
-const state = { token: localStorage.getItem("tvn_token"), me: null, meta: null, unread: 0, chatUnread: 0, poll: null, onMarket: null, es: null };
+const PORTAL = document.body.dataset.portal === "admin" ? "admin" : "app";
+// Cổng quản trị dùng phiên riêng (sessionStorage, tự hết khi đóng tab), tách khỏi phiên của app
+const store = PORTAL === "admin" ? sessionStorage : localStorage;
+const state = { mode: localStorage.getItem("tvn_mode") === "sell" ? "sell" : "buy", isMerchant: false, admin: null, token: store.getItem("tvn_token"), me: null, meta: null, unread: 0, chatUnread: 0, poll: null, onMarket: null, es: null };
 
 // ---------- tiện ích ----------
 const esc = (v) =>
@@ -71,10 +74,12 @@ async function api(path, { method = "GET", body } = {}) {
 
 function setToken(t) {
   state.token = t;
-  if (t) localStorage.setItem("tvn_token", t);
+  if (t) store.setItem("tvn_token", t);
   else {
-    localStorage.removeItem("tvn_token");
+    store.removeItem("tvn_token");
     state.me = null;
+    state.admin = null;
+    state.isMerchant = false;
   }
 }
 
@@ -131,14 +136,36 @@ function navBar() {
     ["#/portfolio", "💼", "Tài sản", (x) => x.startsWith("#/portfolio") || x.startsWith("#/pay")],
     ["#/community", "💬", "Cộng đồng", (x) => x.startsWith("#/community") || x.startsWith("#/chat") || x.startsWith("#/live"), state.chatUnread],
   ];
-  if (state.me?.role === "ADMIN") items.push(["#/admin", "🛡️", "Quản trị", (x) => x.startsWith("#/admin")]);
   items.push(["#/account", "👤", "Tài khoản", (x) => x.startsWith("#/account") || x.startsWith("#/list-asset")]);
+  if (state.mode === "sell" && canSell()) {
+    items.splice(0, items.length,
+      ["#/seller", "📈", "Tổng quan", (x) => x === "#/" || x.startsWith("#/seller")],
+      ["#/orders/merchant", "📦", "Đơn bán", (x) => x.startsWith("#/orders")],
+      ["#/merchant", "🏪", "Sản phẩm", (x) => x.startsWith("#/merchant") || x.startsWith("#/product")],
+      ["#/list-asset", "🏛️", "Niêm yết", (x) => x.startsWith("#/list-asset") || x.startsWith("#/asset")],
+      ["#/live", "🔴", "Live", (x) => x.startsWith("#/live")],
+      ["#/community/inbox", "💬", "Tin nhắn", (x) => x.startsWith("#/community") || x.startsWith("#/chat"), state.chatUnread],
+      ["#/account", "👤", "Tài khoản", (x) => x.startsWith("#/account")],
+    );
+  }
+  if (PORTAL === "admin") {
+    items.splice(0, items.length,
+      ["#/admin/assets", "🛡️", "Tài sản", (x) => x === "#/" || x === "#/admin" || x.startsWith("#/admin/assets")],
+      ["#/admin/kyc", "🪪", "eKYC", (x) => x.startsWith("#/admin/kyc")],
+      ["#/admin/shop", "🛍️", "Chợ", (x) => x.startsWith("#/admin/shop")],
+      ["#/admin/reports", "⚑", "Kiểm duyệt", (x) => x.startsWith("#/admin/reports")],
+      ["#/admin/batches", "💸", "Chi trả", (x) => x.startsWith("#/admin/batches")],
+      ["#/admin/audit", "📜", "Nhật ký", (x) => x.startsWith("#/admin/audit") || x.startsWith("#/admin/loyalty") || x.startsWith("#/admin/spv")],
+    );
+  }
   document.getElementById("bottomnav").innerHTML = items
     .map(([h, ic, l, test, badge]) => `<a href="${h}" class="${test(r) ? "active" : ""}"><span class="ic">${ic}</span>${l}${badge > 0 ? `<span class="badge">${esc(badge)}</span>` : ""}</a>`)
     .join("");
   const bell = `<a class="bell" href="#/notifications" aria-label="Thông báo">🔔${state.unread > 0 ? `<span class="badge">${esc(state.unread)}</span>` : ""}</a>`;
+  const toggle = PORTAL === "app" && canSell() ? `<button class="btn sm ${state.mode === "sell" ? "gold" : "ghost"}" data-action="toggle-mode">${state.mode === "sell" ? "🏪 Đang bán" : "🛒 Đang mua"} ⇄</button>` : "";
+  const adminBits = PORTAL === "admin" && state.me ? `<a class="btn sm ghost" href="/">Về app</a><button class="btn sm ghost" data-action="logout">Đăng xuất</button>` : "";
   document.getElementById("topbar-right").innerHTML = state.me
-    ? `<div class="row">${bell}<span class="pill">${esc(state.me.full_name)}</span></div>`
+    ? `<div class="row">${toggle}${PORTAL === "app" ? bell : ""}<span class="pill">${esc(state.me.full_name)}</span>${adminBits}</div>`
     : `<a class="btn sm gold" href="#/account">Đăng nhập</a>`;
 }
 
@@ -159,6 +186,8 @@ function startStream() {
   });
 }
 
+const canSell = () => !!state.me && (state.isMerchant || state.me.role === "OWNER" || !!state.admin);
+
 async function refreshMe() {
   if (!state.token) {
     state.me = null;
@@ -169,6 +198,8 @@ async function refreshMe() {
     state.me = r.user;
     state.unread = Number(r.unread);
     state.chatUnread = Number(r.chat_unread || 0);
+    state.isMerchant = !!r.is_merchant;
+    state.admin = r.admin;
   } catch {
     setToken(null);
   }
@@ -187,7 +218,18 @@ async function router() {
   const arg = rest.map(decodeURIComponent);
   navBar();
   try {
-    if (path === "" || path === "board") await viewBoard(new URLSearchParams(qs));
+    if (PORTAL === "admin") {
+      if (!state.me) return viewAdminLogin();
+      if (!state.admin) return render('<div class="card notice critical">Tài khoản này không có quyền quản trị. <a href="/">Về app</a></div>');
+      if (!state.admin.active) return viewAdminGate();
+      if (path === "" || path === "admin") return await viewAdmin(arg[0] || "assets");
+    } else if (path === "admin") {
+      return render('<div class="card"><h2>Trang quản trị đã tách riêng</h2><p>Đăng nhập tại <a href="/admin">trang quản trị</a> bằng mật khẩu và mã xác thực 2 lớp.</p></div>');
+    } else if (path === "" && state.mode === "sell" && canSell()) {
+      return await viewSeller();
+    }
+    if (path === "seller") await viewSeller();
+    else if (path === "" || path === "board") await viewBoard(new URLSearchParams(qs));
     else if (path === "market") await viewMarket(new URLSearchParams(qs));
     else if (path === "trade") await viewTrade(arg[0]);
     else if (path === "asset") await viewAsset(arg[0], arg[1] || "overview");
@@ -1424,6 +1466,62 @@ async function viewLiveRoom(id) {
 }
 
 
+
+// ---------- Chế độ Bán: bảng điều khiển ----------
+async function viewSeller() {
+  if (!state.me) return needLogin();
+  const d = await api("/api/seller/dashboard");
+  const tile = (label, value, href, cls = "") => `<a class="card stat ${cls}" href="${href}"><div class="small muted">${label}</div><div class="big">${value}</div></a>`;
+  const shop = d.merchant
+    ? `${d.merchant.status !== "VERIFIED" ? `<div class="notice">Gian hàng <b>${esc(d.merchant.business_name)}</b>: ${d.merchant.status === "PENDING" ? "đang chờ sàn xác minh" : `chưa đạt – ${esc(d.merchant.review_note)}`}.</div>` : ""}
+      <div class="grid stats">
+        ${tile("Đơn chờ giao", num(d.orders.to_ship), "#/orders/merchant", big(d.orders.to_ship) > 0n ? "hot" : "")}
+        ${tile("Đang giao", num(d.orders.shipping), "#/orders/merchant")}
+        ${tile("Khiếu nại", num(d.orders.disputed), "#/orders/merchant", big(d.orders.disputed) > 0n ? "hot" : "")}
+        ${tile("Doanh thu tháng này", vnd(d.revenue_month), "#/orders/merchant")}
+        ${tile("Tổng doanh thu đã nhận", vnd(d.revenue_total), "#/portfolio")}
+        ${tile("Sàn đang tạm giữ", vnd(d.escrow_pending), "#/orders/merchant")}
+        ${tile("Tin nhắn chưa đọc", num(d.chat_unread), "#/community/inbox", big(d.chat_unread) > 0n ? "hot" : "")}
+        ${tile("Sản phẩm đang bán", num(d.products.active), "#/merchant")}
+        ${tile("Chờ sàn duyệt", num(d.products.pending), "#/merchant")}
+      </div>
+      ${d.low_stock.length ? `<div class="card"><h3>⚠️ Sắp hết hàng</h3>${d.low_stock.map((p) => `<div class="kv"><span><a href="#/product/${esc(p.id)}">${esc(p.title)}</a></span><b class="${big(p.stock) === 0n ? "down" : ""}">${num(p.stock)} ${esc(p.unit)}</b></div>`).join("")}</div>` : ""}
+      ${d.products.rejected.length ? `<div class="card"><h3>Sản phẩm bị từ chối</h3>${d.products.rejected.map((p) => `<div class="kv"><span>${esc(p.title)}</span><b class="small">${esc(p.review_note)}</b></div>`).join("")}</div>` : ""}
+      <div class="card"><h3>Đơn gần đây</h3>${d.recent_orders.map((o) => `<div class="kv"><span>${esc(o.code)} <span class="small muted">${esc(date(o.created_at))}</span></span><b>${pill(ORDER_PILL[o.status], ORDER_ST[o.status])} ${vnd(o.total)}</b></div>`).join("") || '<p class="small muted">Chưa có đơn.</p>'}</div>`
+    : `<div class="card"><h3>Bạn chưa có gian hàng trên Chợ</h3><p class="small muted">Đăng ký người bán (hộ kinh doanh / doanh nghiệp) để bán hàng hóa, dịch vụ.</p><a class="btn" href="#/merchant">🏪 Đăng ký bán hàng</a></div>`;
+  const assets = d.assets.length
+    ? `<div class="card"><h3>Tài sản niêm yết</h3>${d.assets.map((a) => `<div class="kv"><span><a href="#/asset/${esc(a.id)}">${esc(a.asset_code)}</a> ${esc(a.title)} <span class="small muted">${esc(a.holders)} cổ đông</span></span><b>${pill(a.status)} ${ratio(a.sold_tokens, a.total_tokens)}%</b></div>`).join("")}
+        <div class="row"><a class="btn sm ghost" href="#/list-asset">➕ Niêm yết thêm</a><a class="btn sm ghost" href="#/live">🔴 Phát live</a></div></div>`
+    : "";
+  render(`<div class="row"><h2>Tổng quan bán hàng</h2>${d.live_now.length ? `<a class="btn sm danger" href="#/live/${esc(d.live_now[0].id)}">● Đang live</a>` : ""}</div>${shop}${assets}`);
+}
+
+// ---------- Cổng quản trị: đăng nhập 2 lớp ----------
+function viewAdminLogin() {
+  render(`<div class="card admin-login"><h2>🛡️ Đăng nhập quản trị</h2>
+    <form data-form="admin-login">
+      <div class="field"><label>Email</label><input name="email" type="email" required autocomplete="username" /></div>
+      <div class="field"><label>Mật khẩu</label><input name="password" type="password" required autocomplete="current-password" /></div>
+      <div class="field"><label>Mã xác thực 2 lớp (6 số trong ứng dụng Authenticator)</label><input name="otp" inputmode="numeric" pattern="\\d{6}" maxlength="6" autocomplete="one-time-code" placeholder="Bỏ trống nếu chưa bật 2FA" /></div>
+      <button class="btn block">Đăng nhập</button></form>
+    <p class="small muted">Phiên quản trị tự hết hạn sau 2 giờ hoặc khi đóng tab. Không dùng máy tính công cộng.</p></div>`);
+}
+
+function viewAdminGate() {
+  const a = state.admin;
+  if (a.reason === "HOST") return render('<div class="card notice critical">Chỉ truy cập quản trị qua tên miền quản trị đã cấu hình.</div>');
+  if (a.reason === "IP") return render('<div class="card notice critical">Địa chỉ IP hiện tại không nằm trong danh sách được phép truy cập quản trị.</div>');
+  if (a.totp_enabled) {
+    return render(`<div class="card"><h2>Cần mã xác thực 2 lớp</h2><p>Tài khoản đã bật 2FA. Đăng xuất rồi đăng nhập lại kèm mã 6 số.</p><button class="btn" data-action="logout">Đăng nhập lại</button></div>`);
+  }
+  render(`<div class="card"><h2>Bật xác thực 2 lớp (bắt buộc)</h2>
+    <ol class="small">
+      <li>Cài ứng dụng <b>Google Authenticator</b> hoặc <b>Microsoft Authenticator</b> trên điện thoại.</li>
+      <li>Bấm “Tạo khóa”, rồi trong ứng dụng chọn <b>Thêm tài khoản → Nhập khóa thiết lập</b> và nhập khóa hiện ra (loại: dựa trên thời gian).</li>
+      <li>Nhập mã 6 số ứng dụng hiển thị để xác nhận.</li></ol>
+    <div id="totp-box"><button class="btn" data-action="totp-setup">Tạo khóa</button></div>
+    <p class="small muted">Mất điện thoại? Người quản lý máy chủ chạy <code>node src/admin-2fa-reset.js &lt;email&gt;</code> để đặt lại.</p></div>`);
+}
 // ---------- Chợ hàng hóa & dịch vụ ----------
 let shopMeta = null;
 const getShopMeta = async () => (shopMeta ??= await api("/api/shop/meta"));
@@ -1687,6 +1785,20 @@ async function viewMerchant() {
 
 // ---------- xử lý sự kiện ----------
 const forms = {
+  async "admin-login"(f) {
+    const r = await api("/api/auth/login", { method: "POST", body: { email: f.email.value, password: f.password.value, otp: f.otp.value.trim() } });
+    setToken(r.token);
+    await refreshMe();
+    location.hash = "#/admin";
+    router();
+  },
+  async "totp-enable"(f) {
+    const r = await api("/api/admin-auth/2fa/enable", { method: "POST", body: { code: f.code.value.trim() } });
+    setToken(r.token);
+    await refreshMe();
+    toast("Đã bật xác thực 2 lớp");
+    router();
+  },
   async "tvp-adjust"(f) {
     await api("/api/admin/loyalty/adjust", { method: "POST", body: { email: f.email.value.trim(), delta: f.delta.value.trim(), note: f.note.value.trim() } });
     toast("Đã điều chỉnh điểm");
@@ -1982,6 +2094,18 @@ const forms = {
 };
 
 const actions = {
+  "toggle-mode"() {
+    state.mode = state.mode === "sell" ? "buy" : "sell";
+    localStorage.setItem("tvn_mode", state.mode);
+    location.hash = state.mode === "sell" ? "#/seller" : "#/";
+    router();
+  },
+  async "totp-setup"() {
+    const r = await api("/api/admin-auth/2fa/setup", { method: "POST", body: {} });
+    document.getElementById("totp-box").innerHTML = `<div class="kv"><span>Khóa thiết lập</span><b class="mono">${esc(r.secret.match(/.{1,4}/g).join(" "))}</b></div>
+      <div class="row"><a class="btn sm ghost" href="${esc(r.otpauth_url)}">Mở bằng ứng dụng Authenticator (trên điện thoại)</a><button class="btn sm ghost" data-action="copy" data-text="${esc(r.secret)}">📋 Sao chép khóa</button></div>
+      <form data-form="totp-enable" class="row"><input name="code" inputmode="numeric" pattern="\\d{6}" maxlength="6" required placeholder="Mã 6 số" /><button class="btn">Xác nhận bật 2FA</button></form>`;
+  },
   async copy(el) {
     await navigator.clipboard?.writeText(el.dataset.text).catch(() => {});
     toast("Đã sao chép");

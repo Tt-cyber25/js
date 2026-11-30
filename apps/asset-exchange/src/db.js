@@ -274,6 +274,9 @@ export function openDb(path) {
   for (const [name, type] of Object.entries({ province: "TEXT", district: "TEXT", ward: "TEXT", lat_e2: "INTEGER", lng_e2: "INTEGER" })) {
     if (!cols.has(name)) db.exec(`ALTER TABLE assets ADD COLUMN ${name} ${type}`);
   }
+  const ucols = new Set(db.prepare("PRAGMA table_info(users)").all().map((c) => c.name));
+  if (!ucols.has("totp_secret")) db.exec("ALTER TABLE users ADD COLUMN totp_secret TEXT");
+  if (!ucols.has("totp_enabled")) db.exec("ALTER TABLE users ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0");
   db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
   return wrap(db);
 }

@@ -709,6 +709,29 @@ export function createShop({ db, config, social, ex, loyalty }) {
     };
   }
 
+  // Bảng điều khiển chế độ Bán
+  function sellerDashboard(user) {
+    const m = merchantOf(user.id);
+    if (!m) return { merchant: null };
+    const sum = (where, ...p) => db.get(`SELECT COALESCE(SUM(total - platform_fee),0) AS s, COUNT(*) AS n FROM shop_orders WHERE merchant_id = ? AND ${where}`, m.id, ...p);
+    const count = (st) => db.get("SELECT COUNT(*) AS n FROM shop_orders WHERE merchant_id = ? AND status = ?", m.id, st).n;
+    const month = new Date().toISOString().slice(0, 7);
+    return {
+      merchant: { id: m.id, business_name: m.business_name, status: m.status, review_note: m.review_note },
+      orders: { to_ship: count("PAID"), shipping: count("SHIPPED"), disputed: count("DISPUTED"), completed: count("COMPLETED") },
+      revenue_total: sum("status = 'COMPLETED'").s,
+      revenue_month: sum("status = 'COMPLETED' AND substr(completed_at,1,7) = ?", month).s,
+      escrow_pending: sum("status IN ('PAID','SHIPPED','DISPUTED')").s,
+      recent_orders: db.all("SELECT id, code, status, total, created_at FROM shop_orders WHERE merchant_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 5", m.id),
+      low_stock: db.all("SELECT id, title, stock, unit FROM shop_products WHERE merchant_id = ? AND kind = 'GOODS' AND status = 'ACTIVE' AND stock <= 5 ORDER BY stock LIMIT 20", m.id),
+      products: {
+        active: db.get("SELECT COUNT(*) AS n FROM shop_products WHERE merchant_id = ? AND status = 'ACTIVE'", m.id).n,
+        pending: db.get("SELECT COUNT(*) AS n FROM shop_products WHERE merchant_id = ? AND status = 'PENDING'", m.id).n,
+        rejected: db.all("SELECT id, title, review_note FROM shop_products WHERE merchant_id = ? AND status = 'REJECTED' LIMIT 10", m.id),
+      },
+    };
+  }
+
   function adminOverview() {
     return {
       merchants: db.all("SELECT m.*, u.full_name, u.email FROM merchants m JOIN users u ON u.id = m.user_id ORDER BY m.status = 'PENDING' DESC, m.created_at DESC LIMIT 200").map((m) => ({ ...merchantPublic(m), status: m.status, owner: m.full_name, email: m.email, created_at: m.created_at })),
@@ -750,6 +773,7 @@ export function createShop({ db, config, social, ex, loyalty }) {
     autoComplete,
     boughtFromMerchant,
     myMerchant,
+    sellerDashboard,
     adminOverview,
   };
 }

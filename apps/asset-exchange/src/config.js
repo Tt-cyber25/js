@@ -66,6 +66,10 @@ export const config = {
   tickSize: BigInt(env.TICK_SIZE || 10),
   dividendTaxBps: BigInt(env.DIVIDEND_TAX_BPS || 500),
   orderTtlMinutes: Number(env.ORDER_TTL_MINUTES || 30),
+  // Bảo vệ quyền quản trị: bắt buộc 2FA (mặc định bật ở production), tên miền quản trị riêng, danh sách IP được phép
+  adminRequire2fa: env.ADMIN_REQUIRE_2FA ? env.ADMIN_REQUIRE_2FA === "1" : isProd,
+  adminHost: (env.ADMIN_HOST || "").toLowerCase(),
+  adminIpAllowlist: (env.ADMIN_IP_ALLOWLIST || "").split(",").map((s) => s.trim()).filter(Boolean),
   // Cho phép API mô phỏng ngân hàng (chỉ khi không phải production)
   allowBankSimulator: !isProd,
   // Đặt TRUST_PROXY=1 khi chạy sau reverse proxy / Cloudflare Tunnel
